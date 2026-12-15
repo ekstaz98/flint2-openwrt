@@ -1,6 +1,8 @@
 #!/bin/sh
 # ============================================================
-# RU-direct v7 для OpenWrt 24.10+/25.x
+# RU-direct v8 для OpenWrt 24.10+/25.x
+# v8: файл исключений $EXTRA (/etc/extra-cidr.txt) — зарубежные подсети с прямым
+#     путём (например, Беларусь); строки мержатся в тот же nft-набор.
 # v7: весь трафик демона Transmission (если установлен) идёт напрямую, мимо VPN:
 #     nft помечает пакеты по uid демона (+connmark), ip rule уводит метку в таблицу 100 (WAN)
 # Российские IPv4-подсети идут напрямую (через WAN/ONT МТС),
@@ -17,6 +19,7 @@
 # ============================================================
 
 LIST=/etc/ru-ipv4-cidr.txt
+EXTRA=/etc/extra-cidr.txt   # исключения: зарубежные подсети с прямым путём (может отсутствовать)
 NFTFILE=/etc/ru-direct.nft
 TBL=100
 MARK=65536          # = 0x10000; Podkop использует 0x100000, не конфликтует
@@ -45,6 +48,16 @@ get_wan() {
 do_nft() {
     [ -f "$LIST" ] || { echo "ОШИБКА: нет файла $LIST"; return 1; }
     ELEMS=$(awk 'NR>1{printf ", "} {printf "%s", $0}' "$LIST")
+    # исключения: зарубежные подсети с прямым путём (например, Беларусь)
+    if [ -s "$EXTRA" ]; then
+        EXT_TMP=$(grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$' "$EXTRA")
+        if [ -z "$EXT_TMP" ]; then
+            echo "ВНИМАНИЕ: в $EXTRA нет корректных CIDR — исключения НЕ применены"
+        else
+            echo "Исключения: $(echo "$EXT_TMP" | wc -l) префиксов из $EXTRA"
+            ELEMS="$ELEMS, $(echo "$EXT_TMP" | awk 'NR>1{printf ", "}{printf "%s", $0}')"
+        fi
+    fi
     # трафик демона Transmission — напрямую (по uid + conntrack), если демон установлен
     TUID=$(id -u transmission 2>/dev/null)
     SKUID_RULES=""
@@ -145,6 +158,7 @@ case "$1" in
     echo "--- счётчики nft ---"
     nft list chain inet rudirect prerouting 2>/dev/null || echo "набор rudirect не найден — запустите apply"
     nft list chain inet rudirect output 2>/dev/null | grep skuid || echo "правил Transmission нет (демон не установлен или нужен свежий apply)"
+    [ -s "$EXTRA" ] && echo "Исключения: подключён файл $EXTRA"
     ;;
   remove)
     nft delete table inet rudirect 2>/dev/null
