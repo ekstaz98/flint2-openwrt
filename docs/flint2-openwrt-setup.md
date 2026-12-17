@@ -1,8 +1,8 @@
 # GL.iNet GL-MT6000 (Flint 2): OpenWrt 25.12.6 + AmneziaWG
 
-*Версия инструкции: 7.2 (обновлено 15.12.2026, поздний вечер: туннель переведён на перевыпущенную конфигурацию после смены адреса сервера Amnezia; выяснено, что route_allowed_ips — опция секции пира, сет на интерфейсе игнорируется; добавлены перевыпуск конфигурации как штатная реакция на мёртвый endpoint, ловушка повторного импорта (Route Allowed IPs и ::/0 сбрасываются), быстрый fail-open без ifdown и примечание о сплит-туннелинге клиента AmneziaVPN на ПК; добавлен раздел 5.5 — управление AWG (ifup/ifdown, кнопки LuCI) и замена конфигурации через SSH. В поздний вечер 15.12: подтверждены DNS-подмены МГТС (для заблокированных доменов провайдерский DNS отдаёт заглушки — chatgpt.com как пример), 10.3 переписан под DoH-каскад и добавлен 10.6; встроенный «Тест upstream серверов» AGH даёт ложные сбои обоим серверам — решает живая проверка nslookup, а не тест. Ранее 15.12 вечером: шаг 10 «AdGuard Home» выверен на живом роутере — уточнены реальный путь конфига и названия полей панели, рекомендован режим апстримов «Параллельные запросы», добавлены предупреждение о блокировке сохранения мёртвым апстримом и примечание о crash-loop AdGuard при занятом порте 53. Ещё ранее исправлен шаг 10.2 — он оставлял роутер без DNS до завершения мастера, а без опции 6 в DHCP клиенты оставались вовсе без DNS и Windows молча стучалась в 127.0.0.1; теперь шаг безопасен для прерывания, добавлена команда dhcp_option и проверка аренды; добавлен раздел 10.5 — живучий DNS без AGH). Полностью собранная и выверенная на реальном роутере конфигурация; переноса настроек со старого роутера не требуется. Разделы «Диагностика» содержат конкретные грабли, на которые реально наступили.*
+*Версия инструкции: 8.0 (обновлено 16.12.2026: инструкция переведена на скрипты — все шаги командной строки выполняются набором из 17 скриптов в scripts/ вместо копипаста команд; загрузка всего набора на роутер — одним действием tools/install.ps1 (шаг 2.5). ru-direct.sh v9: трафик Transmission напрямую встроен в скрипт — отдельная таблица nft torrentdirect (fwmark 0x2000 → таблица 260), skuid-правила из rudirect убраны. Апстрим AdGuard Home изменён на DoH https://9.9.9.9/dns-query с закреплённым прямым маршрутом (dns-aguard.sh) — DoH-канал шифрован и не зависит от туннеля (выверено 16.12: заглушки МГТС для заблокированных доменов обходятся именно так; урок дня — после смены DNS-пути обязательно ipconfig /flushdns на клиентах). Ручными остаются только GUI-шаги: прошивка, мастера LuCI/AdGuard/Tailscale-админка, проброс на ZTE. Ранее (7.2, 15.12): перевыпуск конфигурации AWG как штатная реакция на мёртвый endpoint, ловушка повторного импорта (Route Allowed IPs и ::/0 сбрасываются), fail-open без ifdown, подтверждены DNS-подмены МГТС (для заблокированных доменов провайдерский DNS отдаёт заглушки — chatgpt.com как пример), DoH-каскад AGH, безопасный шаг 10.2 (без него DHCP-клиенты оставались вовсе без DNS), раздел 10.5 — живучий DNS без AGH, шаг 10 выверен на живом роутере). Полностью собранная и выверенная на реальном роутере конфигурация; переноса настроек со старого роутера не требуется. Разделы «Диагностика» содержат конкретные грабли, на которые реально наступили.*
 
-## Файлы комплекта
+## Что скачано (в папке downloads/)
 
 | Файл | Что это |
 |---|---|
@@ -12,8 +12,32 @@
 | `luci-proto-amneziawg_v25.12.6_aarch64_cortex-a53_mediatek_filogic.apk` | Поддержка протокола в веб-интерфейсе LuCI |
 | `luci-i18n-amneziawg-ru_v25.12.6_aarch64_cortex-a53_mediatek_filogic.apk` | Русский язык для интерфейса AmneziaWG |
 | `ru-ipv4-cidr.txt` | 8 534 российских IPv4-подсети (CIDR), слитые без пересечений (ScaniteX, 10.12.2026) |
-| `ru-direct.sh` | Скрипт split tunnel: маркирует RU-трафик, направляет в обход туннеля; с v7 весь трафик демона Transmission идёт напрямую, мимо VPN (v8: то же самое плюс файл исключений `extra-cidr.txt` — зарубежные подсети с прямым путём; 8 478 байт, SHA-256 `cd74cf82ebb92de8b9161ae37d1ca167399a902f4fcd43a2ceb00ebbe490e226`) |
+| `ru-direct.sh` | Скрипт split tunnel: маркирует RU-трафик, направляет в обход туннеля; файл исключений `extra-cidr.txt` — зарубежные подсети с прямым путём; с v9 весь трафик демона Transmission идёт напрямую, мимо VPN — встроено в скрипт (отдельная таблица nft `torrentdirect`, fwmark 0x2000 → таблица 260; 220 строк, SHA-256 `ef99791e102441667ba64b2b4b4b1e9afd52f1eba42a3dfe7f02857e51425039`) |
 | `extra-cidr.txt` | 104 IPv4-подсети вне RU с прямым путём (Беларусь: ScaniteX + ipdeny, слито без пересечений, 15.12.2026; включает 87.232.64.0/21 — hoster.by/pcbridge.by), 1 620 байт, SHA-256 `8472695c3897da14bc0ca0add05cb434e409a2819f0dca84581099ed5a332c13` |
+| `install.ps1` (в папке tools/) | Загрузка репозитория на роутер одним действием: data → /etc/, ru-direct.sh/ru-update.sh/backup.sh → /etc/, остальные скрипты → /root/scripts/, пакеты apk → /tmp/; опционально сразу запускает скрипт (-Run). SHA-256 `da019d08d633e409f403d4090c5732a917e8e62e99da72ffdc41d720d32de70d` |
+
+Скрипты автоматизации (scripts/; на роутере — /root/scripts/, кроме ru-direct.sh/ru-update.sh/backup.sh → /etc/):
+
+| Скрипт | Что делает |
+|---|---|
+| `awg-mgr.sh` | Туннель AWG: ровно один пир (single), apply-conf FILE (полный импорт .conf через SSH), on/off/restart, fail-open, check (SHA-256 `62ac6927016dfa3e89debb8a67f5f651af8da3c1d5889f6f2e55a70d5eafda8f`) |
+| `dns-aguard.sh` | AdGuard Home: on (порт 53 → 0 + dhcp_option 6), dhcp-option, direct-route 9.9.9.9 (DoH-канал мимо туннеля), off, check (`b6cf4e0899de2dbc921175ab7697cdeeb3ccb2a7e9825e3d3b614dc6fd859673`) |
+| `dns-survival.sh` | Живучий DNS без AGH: noresolv, апстрим 192.168.1.1 (`36144b998ed5c913e6d549b38fb18f14b91944808851e06cfe5f3b540d6c5cd9`) |
+| `setup-lan.sh` | LAN → 192.168.0.1/24 (адрес аргументом) + WAN-метрика 10 для fail-open (`65b00e9516703315c9ddaf2cd34a288b569be5756e65897ce2bb421b041d31f9`) |
+| `setup-wifi.sh` | Wi-Fi 2,4/5 ГГц: SSID и пароли аргументами или интерактивно; включает и радио, и SSID-секции (`0222338c607bc3c2da178c8c97ae567e30d0d3c16c4fa7ed5cd6e31496c2c50b`) |
+| `install.sh` | Установка пакетов меню или наборами: awg/torrents/dlna/samba/sftp/vnstat/tailscale/adguard/web/all (`ec964df618a34157a0d90e2c6c80a1912d31b5e5cb84eea3fcc72a722b77a833`) |
+| `status.sh` | Сводка здоровья роутера: система, USB, связность, маршруты, туннель, DNS (с детектором заглушек МГТС), сервисы, порты, cron (`9fa82d3aa2e8265c1e925371b90f7f7af067ec601e7e29b60b6e876a6cd1c2e1`) |
+| `transmission-setup.sh` | Торренты: mount (форматирование + fstab), config (UCI + права + автозапуск), firewall (51413) (`877bdbe28142c98788abe23b101b09e5ee3881b7f06c2c7ed0cc0c0135496897`) |
+| `minidlna-setup.sh` | DLNA: UCI, база на USB, права, рестарт с напоминанием о перезаходе на ТВ (`686b452913f037c27559f63bdde2fad485c09b1f1431949103d51627b626aef8`) |
+| `samba-setup.sh` | Сетевая папка: chmod + шара guest, идемпотентно (`871f0a6abb89173c6c4d955fe139f2bddb243e33e74d239b521d9a05e8827728`) |
+| `vnstat-setup.sh` | Учёт трафика по интерфейсам eth1/awg/br-lan (`f81380e852471ec7cd8d1af010c58aab5ba5a601238fb9dbda7ea992a4c01956`) |
+| `tailscale-setup.sh` | Зоны файрвола + tailscale up со ссылкой входа и напоминанием об одобрении маршрута (`e3cbb3779cba193404401eaaa8e4f1f403bf82a622982f7e97c3aed112265b4d`) |
+| `webstack-setup.sh` | nginx + PHP-FPM + MariaDB: конфиги, сокет, opcache off, datadir на USB; подкоманды all/secure/db (`8c83257c5e691621529dbafe30af2dc0aa587fdaaf3f623d712acb51059779e8`) |
+| `ru-update.sh` (→ /etc/) | Обновление RU-списка с валидацией количества и откатом (`55c99cb6566c8297433907aeb8f465152b9e3317b2341d01c3279676c586bc63`) |
+| `backup.sh` (→ /etc/) | Бэкап конфига на USB, хранит последние 4 копии (`8527a568a414fd346ad879eb555d4f809a76174ef0ee84f9a1853af61fa52aaa`) |
+| `cron-setup.sh` | Расписание: ru-update понедельник 04:30, backup воскресенье 03:00, идемпотентно (`993f03a73bd56f893522d3218bd37a91b29ae54c19fcb845cc4ce6bfd3eac9ef`) |
+
+Быстрая проверка всего разом: `sh /root/scripts/status.sh`.
 
 Контрольная сумма прошивки свёрена с официальным sha256sums — совпадает:
 `a25a05977027deae000b10b025b75ed3e9c12a4b7d42ae57e8d5a8a019493658`
@@ -38,18 +62,25 @@
 
 6. После перезагрузки роутер доступен на `http://192.168.1.1`. По SSH (в PowerShell): `ssh root@192.168.1.1` (пароль пустой — сразу задайте свой в LuCI: System → Administration).
 
-## Шаг 3. Базовая настройка
+## Шаг 2.5. Загрузка набора скриптов на роутер
 
-- **Смена подсети LAN (роутер стоит за ZTE-терминалом МТС, сеть 192.168.1.x):** LuCI → Network → Interfaces → `lan` → IPv4 address `192.168.0.1`, маска `255.255.255.0` → Save & Apply. Либо через SSH:
+Все шаги далее (кроме GUI) выполняются скриптами из репозитория. Загрузите их на роутер одним действием в PowerShell (из папки, где лежит репозиторий; IP — текущий адрес роутера: `192.168.1.1` до смены LAN, `192.168.0.1` после):
 
-```bash
-uci set network.lan.ipaddr='192.168.0.1'
-uci set network.lan.netmask='255.255.255.0'
-uci commit network
-/etc/init.d/network restart
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\install.ps1 -Ip 192.168.1.1
 ```
 
-После этого роутер доступен на `http://192.168.0.1`.
+install.ps1 положит: файлы из data/ и скрипты ru-direct.sh / ru-update.sh / backup.sh — в /etc/, остальные скрипты — в /root/scripts/, пакеты из packages/ — в /tmp/. При первом подключении вопрос о fingerprint — ответьте `yes`; ошибка «No Such file or directory» — вы не в корне репозитория. Для scp-флага `-O` ничего делать не нужно — скрипт использует его сам.
+
+## Шаг 3. Базовая настройка
+
+- **Смена подсети LAN (роутер стоит за ZTE-терминалом МТС, сеть 192.168.1.x):** LuCI → Network → Interfaces → `lan` → IPv4 address `192.168.0.1`, маска `255.255.255.0` → Save & Apply. Либо скриптом по SSH:
+
+```bash
+sh /root/scripts/setup-lan.sh 192.168.0.1
+```
+
+Скрипт задаёт адрес, маску и резервную метку WAN 10 (fail-open, шаг 6), затем рестартует сеть — SSH-сессия оборвётся (роутер примет новый адрес), перезайдите на `http://192.168.0.1`.
 
 - **WAN:** Network → Interfaces → `wan` → тип подключения (для МТС-оптики через ZTE — DHCP). После подключения WAN на роутере появится адрес из сети ZTE (например 192.168.1.7/16), шлюз 192.168.1.1.
 
@@ -57,32 +88,14 @@ uci commit network
 
 Важно: после прошивки **включены только устройства (`radio0`/`radio1`), а сами интерфейсы (`default_radio0`/`default_radio1`) идут с `disabled='1'`** — без включения секций SSID в эфир не появится, хотя радио будут «up». Включать нужно и то, и другое.
 
-По SSH:
+Скриптом по SSH (SSID и пароли — аргументами или интерактивно; дефолтные имена Netgear-2G/Netgear-5G):
 
 ```bash
-# 2,4 ГГц
-uci set wireless.radio0.disabled='0'
-uci set wireless.radio0.channel='6'
-uci set wireless.radio0.htmode='HE20'
-uci set wireless.default_radio0.disabled='0'
-uci set wireless.default_radio0.ssid='Netgear-2G'
-uci set wireless.default_radio0.encryption='psk2'
-uci set wireless.default_radio0.key='ПАРОЛЬ_минимум_8_символов'
-uci set wireless.default_radio0.network='lan'
-
-# 5 ГГц
-uci set wireless.radio1.disabled='0'
-uci set wireless.radio1.channel='36'
-uci set wireless.radio1.htmode='HE80'
-uci set wireless.default_radio1.disabled='0'
-uci set wireless.default_radio1.ssid='Netgear-5G'
-uci set wireless.default_radio1.encryption='psk2'
-uci set wireless.default_radio1.key='ПАРОЛЬ'
-uci set wireless.default_radio1.network='lan'
-
-uci commit wireless
-wifi reload
+sh /root/scripts/setup-wifi.sh Netgear-2G ПАРОЛЬ_минимум_8_символов Netgear-5G ПАРОЛЬ
+# или интерактивно: sh /root/scripts/setup-wifi.sh
 ```
+
+Скрипт включает оба радио И обе SSID-секции (главная ловушка прошивки), выставляет канал/режим/шифрование psk2 и перезагружает Wi-Fi.
 
 Проверка: `wifi status` — у обоих радио `"up": true` и **непустой** массив `"interfaces"` с `ifname` (`phy0-ap0` / `phy1-ap0` — в OpenWrt 25.x имя интерфейса теперь в этом формате, не `wlan0`/`wlan1`).
 
@@ -98,23 +111,9 @@ wifi reload
 
 В OpenWrt 24.10+ вместо opkg используется менеджер пакетов **apk**. Всё выполняется в **PowerShell** на Windows (ssh и scp встроены). Команды для ПК — **однострочные**: переносы `\` из Linux-инструкций в PowerShell не работают.
 
-### 4.1. Залейте пакеты на роутер
+### 4.1. Пакеты уже на роутере
 
-```powershell
-cd $HOME\Downloads
-ls *.apk
-```
-
-Затем загрузите на роутер **одной строкой** (IP — тот, что сейчас у роутера: `192.168.1.1` до смены LAN, `192.168.0.1` после):
-
-```powershell
-scp -O kmod-amneziawg_v25.12.6_aarch64_cortex-a53_mediatek_filogic.apk amneziawg-tools_v25.12.6_aarch64_cortex-a53_mediatek_filogic.apk luci-proto-amneziawg_v25.12.6_aarch64_cortex-a53_mediatek_filogic.apk luci-i18n-amneziawg-ru_v25.12.6_aarch64_cortex-a53_mediatek_filogic.apk root@192.168.0.1:/tmp/
-```
-
-Подсказки на случай проблем:
-- Ошибка «No Such file or directory» — вы не в той папке или опечатка в имени. Проверьте `ls *.apk`.
-- `ash: /usr/libexec/sftp-server: not found` — нормально: свежий scp по умолчанию идёт по протоколу SFTP, а Dropbear его не имеет. Решение — флаг `-O` (старый scp-протокол), он уже в команде выше.
-- При первом подключении вопрос о fingerprint — ответьте `yes`.
+install.ps1 (шаг 2.5) загрузил пакеты из packages/ в /tmp/. Если по какой-то причине их там нет — повторите `powershell -ExecutionPolicy Bypass -File tools\install.ps1 -Ip <IP>`. При первом подключении вопрос о fingerprint — ответьте `yes`.
 
 ### 4.2. Установка пакетов на роутере
 
@@ -124,10 +123,10 @@ scp -O kmod-amneziawg_v25.12.6_aarch64_cortex-a53_mediatek_filogic.apk amneziawg
 ping -c 2 8.8.8.8
 ```
 
-Затем одной строкой (apk сам разрешит зависимости):
+Затем скриптом (apk сам разрешит зависимости):
 
 ```bash
-apk add --allow-untrusted /tmp/kmod-amneziawg_v25.12.6_aarch64_cortex-a53_mediatek_filogic.apk /tmp/amneziawg-tools_v25.12.6_aarch64_cortex-a53_mediatek_filogic.apk /tmp/luci-proto-amneziawg_v25.12.6_aarch64_cortex-a53_mediatek_filogic.apk /tmp/luci-i18n-amneziawg-ru_v25.12.6_aarch64_cortex-a53_mediatek_filogic.apk
+sh /root/scripts/install.sh awg
 ```
 
 ```bash
@@ -138,7 +137,7 @@ reboot
 
 ## Шаг 5. Настройка туннеля AmneziaWG
 
-Лучший путь — не заполнять поля руками, а **загрузить конфигурационный файл** клиента: LuCI импортирует ключи, адрес, peer, endpoint и параметры обфускации одним действием. Ручной ввод оставлен как запасной вариант.
+Лучший путь — не заполнять поля руками, а **загрузить конфигурационный файл** клиента: LuCI импортирует ключи, адрес, peer, endpoint и параметры обфускации одним действием. Без веб-интерфейса то же самое делает скрипт — `sh /root/scripts/awg-mgr.sh apply-conf /tmp/awg-client.conf` (см. 5.5): он приводит конфиг к «ровно одному пиру» с правильными галочками. Ручной ввод оставлен как запасной вариант.
 
 ### 5.1. Получите конфигурационный файл клиента
 
@@ -147,7 +146,7 @@ reboot
 ```ini
 [Interface]
 PrivateKey = <приватный ключ клиента>
-Address = 10.0.0.2/32
+Address = 100.110.5.201/32
 Jc = 6
 Jmin = 10
 Jmax = 80
@@ -161,7 +160,7 @@ H4 = <число>
 [Peer]
 PublicKey = <публичный ключ сервера>
 PresharedKey = <psk, если есть>
-Endpoint = <АДРЕС_AWG-СЕРВЕРА>:<ПОРТ>
+Endpoint = 131.162.144.185:6184
 AllowedIPs = 0.0.0.0/0
 PersistentKeepalive = 25
 ```
@@ -194,7 +193,7 @@ ifdown awg && ifup awg
 
 ### 5.3. Ручной ввод (запасной вариант, если конфига нет)
 
-- Private key клиента; IP Addresses из конфига сервера (например 10.0.0.2/32); Listen Port — `random`; Bring up on boot — включено.
+- Private key клиента; IP Addresses из конфига сервера (например 100.110.5.201/32); Listen Port — `random`; Bring up on boot — включено.
 - Peer: публичный ключ сервера, `Allowed IPs` = `0.0.0.0/0`, `Endpoint` = `адрес:порт`, Persistent Keep Alive 25, галочка **Route Allowed IPs** включена, No Host Routes — снят.
 - Обфускационные параметры сервера (`Jc`, `Jmin`, `Jmax`, `S1`, `S2`, `H1`–`H4`) впишите в поля интерфейса вручную: должны совпадать байт в байт, иначе туннель молча не поднимется.
 
@@ -210,42 +209,24 @@ service firewall restart
 
 Проверка: `awg show` — интерфейс, пира, свежий `latest handshake` (секунды) и ненулевой `transfer received`. Счётчики RX первое время отстают от TX (это keepalive); «молчаливая» несовместимость обфускации выглядит как RX, стремящийся к нулю.
 
-Если хендшейка нет, а `ping -c 3 <адрес endpoint>` даёт 100% потерь — сервер недоступен целиком (это не обфускация): перевыпустите конфигурацию в Premium-кабинете и загрузите новую. Amnezia время от времени меняет адреса серверов — публичный ключ может остаться прежним, а endpoint смениться. Endpoint в примерах выше (<АДРЕС_AWG-СЕРВЕРА>:<ПОРТ>) — как раз от перевыпуска 15.12.2026.
+Если хендшейка нет, а `ping -c 3 <адрес endpoint>` даёт 100% потерь — сервер недоступен целиком (это не обфускация): перевыпустите конфигурацию в Premium-кабинете и загрузите новую. Amnezia время от времени меняет адреса серверов — публичный ключ может остаться прежним, а endpoint смениться. Endpoint в примерах выше (131.162.144.185:6184) — как раз от перевыпуска 15.12.2026.
 
 ### 5.5. Включение/выключение AWG и замена конфигурации через SSH
 
-**SSH:**
+**Скрипт awg-mgr.sh (SSH):**
 
 ```bash
-ifdown awg    # выкл: fail-open штатный, интернет остаётся через WAN-резерв (метрика 10)
-ifup awg      # вкл
-sleep 15 && awg show awg | tail -8
-ip route get 140.82.121.4
+sh /root/scripts/awg-mgr.sh off      # выкл: fail-open штатный, интернет остаётся через WAN-резерв (метрика 10)
+sh /root/scripts/awg-mgr.sh on       # вкл
+sh /root/scripts/awg-mgr.sh restart  # переподнять туннель
+sh /root/scripts/awg-mgr.sh check    # состояние: хендшейк, маршруты, ping
 ```
 
-Ожидание: свежий `latest handshake` + `dev awg`. Если хендшейка нет, а маршрут вернулся — чёрная дыра: `ip route del default dev awg` (вернётся при следующем живом `ifup awg`). Проверка после `ifdown` — через 5 секунд (ifdown асинхронен).
+Скрипт сам соблюдает паузы (ifdown асинхронен) и печатает итог. Если хендшейка нет, а маршрут вернулся — чёрная дыра: `ip route del default dev awg` (вернётся при следующем живом `ifup awg`).
 
 **Панель LuCI:** Network → Interfaces → строка `awg` — кнопки **Restart** (переподнять), **Stop** (опустить), **Start** (поднять). На вкладке General Settings флажок **Bring up on boot** — автозапуск туннеля при загрузке роутера.
 
-**Замена конфигурации через SSH.** «Импорта файла» через SSH нет — Load configuration в LuCI работает только в вебе. Через SSH правят uci-секции напрямую. Перед правкой посмотрите фактические имена опций (стандартные для протокола amneziawg — fork wireguard):
-
-```bash
-uci show network.awg | grep -vE 'private_key|preshared_key'
-uci show network.@amneziawg_awg[0]
-```
-
-Первый вывод отфильтрован — в секции интерфейса приватный ключ, в чат его не вставлять.
-
-Сменился только endpoint (после перевыпуска — частый случай):
-
-```bash
-uci set network.@amneziawg_awg[0].endpoint_host='<АДРЕС_AWG-СЕРВЕРА>'
-uci set network.@amneziawg_awg[0].endpoint_port='6184'
-uci commit network && ifup awg
-sleep 15 && awg show awg | tail -8
-```
-
-Полная замена (новые ключи/адрес). Соответствие полей `.conf` и uci:
+**Замена конфигурации через SSH — `awg-mgr.sh apply-conf`.** Скрипт читает файл .conf и сам приводит uci-секции к правильному виду, вплоть до обфускации. Полная замена (новые ключи/адрес) — это то, что раньше делали блоком uci-команд. Соответствие полей `.conf` и uci (справочно, если правите руками):
 
 | Поле `.conf` | uci |
 |---|---|
@@ -260,21 +241,17 @@ sleep 15 && awg show awg | tail -8
 | DNS | игнорировать — DNS решает dnsmasq/AdGuard |
 
 ```bash
-uci set network.awg.private_key='<PrivateKey>'
-uci set network.awg.addresses='<Address>'
-uci set network.@amneziawg_awg[0].public_key='<PublicKey>'
-uci set network.@amneziawg_awg[0].endpoint_host='<Endpoint IP>'
-uci set network.@amneziawg_awg[0].endpoint_port='<Порт>'
-uci del_list network.@amneziawg_awg[0].allowed_ips='::/0'
-uci set network.@amneziawg_awg[0].route_allowed_ips='1'
-uci set network.@amneziawg_awg[0].persistent_keepalive='25'
-uci commit network && ifup awg
-sleep 15 && awg show awg | tail -8
+scp -O awg-client.conf root@192.168.0.1:/tmp/          # с ПК
+sh /root/scripts/awg-mgr.sh apply-conf /tmp/awg-client.conf
+sh /root/scripts/awg-mgr.sh check
 ```
 
-- Если в новом конфиге нет PresharedKey — удалите старый: `uci delete network.@amneziawg_awg[0].preshared_key`.
-- Если в новом конфиге НЕТ обфускации (обычный WireGuard) — удалите старые параметры: `uci delete network.awg.jc` и так же `jmin`/`jmax`/`s1`/`s2`/`h1`–`h4`; несовпадение даст нулевой RX (см. «Диагностика»).
-- Ловушка: `uci set` с неверным именем опции создаёт неиспользуемую опцию без ошибки — сверяйте `uci show` до и после.
+Важные правила (проверено 16.12):
+- LuCI-импорт **ДОБАВЛЯЕТ** секцию пира: при двух пирах протокол снимает allowed_ips у одного в рантайме и маршруты теряются. Ровно один пир гарантирует `sh /root/scripts/awg-mgr.sh single` — запускайте его после каждого LuCI-импорта.
+- Если сервер не раздаёт IPv6 (ifstatus awg даёт пустой `ipv6-address`), скрипт сам уберёт `::/0` из allowed_ips.
+- DNS из .conf скрипт игнорирует — на шлюзе DNS решает dnsmasq/AdGuard (шаг 10).
+- PrivateKey в выводах не печатается; старые параметры обфускации, которых нет в новом конфиге, скрипт удаляет (несовпадение даёт нулевой RX — см. «Диагностика»).
+- Ловушка остаётся: `uci set` с неверным именем опции создаёт неиспользуемую опцию без ошибки — при ручных правках сверяйте `uci show` до и после.
 
 ## Шаг 6. Split tunnel: российский трафик напрямую (без VPN)
 
@@ -282,16 +259,9 @@ sleep 15 && awg show awg | tail -8
 
 **Критично знать:** nftables/fw4 включает файлы из `/etc/nftables.d/` ВНУТРИ своей таблицы `inet fw4` — отдельная `table inet rudirect { ... }` там вызывает «unexpected table» и fw4 отказывается перезапускаться. Поэтому таблица живёт в `/etc/ru-direct.nft` и загружается скриптом через `nft -f`. Скрипт перед применением делает самопроверку `nft -c -f` и откатывается, если файл кривой.
 
-Установка (PowerShell на ПК):
-
-```powershell
-scp -O ru-ipv4-cidr.txt ru-direct.sh root@192.168.0.1:/etc/
-```
-
-На роутере:
+Установка: файлы уже на роутере (install.ps1, шаг 2.5). На роутере:
 
 ```bash
-chmod +x /etc/ru-direct.sh
 /etc/ru-direct.sh apply
 /etc/ru-direct.sh check
 ```
@@ -313,9 +283,7 @@ ping -c 3 77.88.8.8 && /etc/ru-direct.sh check   # счётчик nft вырас
 Netifd при подъёме AWG **заменяет** default-маршрут WAN в main-таблице своим (обе метрики 0 — срабатывает replace). Чтобы при падении туннеля интернет не пропадал, WAN-маршруту даётся резервная метрика 10 — обе строки живут в main, туннель приоритетен, при его падении трафик автоматически уходит напрямую:
 
 ```bash
-uci set network.wan.metric='10'
-uci commit network
-ifdown wan && ifup wan
+sh /root/scripts/awg-mgr.sh fail-open
 ```
 
 Проверка: `ip route show default` — две строки (`default dev awg` и `default via … dev eth1 … metric 10`).
@@ -331,7 +299,7 @@ ifup awg
 sleep 15 && awg show         # хендшейк восстановился
 ```
 
-Список обновляется при изменении RIPE-таблиц: скачайте свежий CIDR (https://scanitex.com/ru/resources/ip-ranges/ru), залейте в `/etc/ru-ipv4-cidr.txt` и повторите `/etc/ru-direct.sh apply`.
+Список обновляется по cron автоматически (шаг 9: `/etc/ru-update.sh` — с валидацией количества и откатом при сбое); вручную: скачайте свежий CIDR (https://scanitex.com/ru/resources/ip-ranges/ru), залейте в `/etc/ru-ipv4-cidr.txt` и повторите `/etc/ru-direct.sh apply`.
 
 ### Исключения: зарубежные подсети с прямым путём (ru-direct v8)
 
@@ -339,14 +307,9 @@ RU-список покрывает только российские подсе�
 
 С v8 скрипт поддерживает файл исключений `/etc/extra-cidr.txt`: его CIDR попадают в тот же nft-набор `ru_v4` и идут напрямую через WAN. Обновление RU-списка (ru-update.sh) исключения не трогает — их не придётся вписывать заново. Готовый белорусский список — 104 префикса (ScaniteX + ipdeny, слито без пересечений; 87.232.64.19 покрывается 87.232.64.0/21).
 
-Установка (PowerShell на ПК — файлы из этой папки, затем по SSH на роутере):
-
-```powershell
-scp -O ru-direct.sh extra-cidr.txt root@192.168.0.1:/etc/
-```
+Установка: файлы уже на роутере (install.ps1, шаг 2.5). На роутере:
 
 ```bash
-chmod +x /etc/ru-direct.sh
 sh -n /etc/ru-direct.sh        # синтаксическая проверка
 /etc/ru-direct.sh apply        # в выводе: «Исключения: N префиксов из /etc/extra-cidr.txt»
 /etc/ru-direct.sh check        # и строка «Исключения: подключён файл /etc/extra-cidr.txt»
@@ -363,8 +326,6 @@ ip route get 87.232.64.19 mark 65536   # ожидание: via <шлюз> dev et
 
 Удалить всё: `/etc/ru-direct.sh remove`.
 
-Удалить всё: `/etc/ru-direct.sh remove`.
-
 Ограничения:
 - список IPv4; российские IPv6 не покрываются (при желании список есть на том же ресурсе);
 - DNS: если DNS-серверы российские — их трафик напрямую; запросы к внешним DNS уходят в туннель;
@@ -377,8 +338,7 @@ Flint 2 (1 ГБ RAM) тянет transmission-daemon без труда. Скач�
 ### 7.1. Пакеты (SSH, нужен WAN)
 
 ```bash
-apk update
-apk add block-mount kmod-usb-storage kmod-usb-storage-uas kmod-fs-ext4 e2fsprogs transmission-daemon transmission-web transmission-remote luci-app-transmission
+sh /root/scripts/install.sh torrents
 ```
 
 - В стабильных репозиториях 25.12.x демон называется просто `transmission-daemon` (проверено по индексу репозитория: transmission-daemon-4.1.3-r1); варианты `-openssl`/`-mbedtls` встречаются только в snapshot-сборках. Если имя не находится: `apk search transmission`.
@@ -389,23 +349,12 @@ apk add block-mount kmod-usb-storage kmod-usb-storage-uas kmod-fs-ext4 e2fsprogs
 Вставьте флешку/диск в USB 3.0 порт, затем:
 
 ```bash
-ls /dev/sda*                  # если ничего нет — модули не встали, см. 7.1
-mkfs.ext4 /dev/sda1           # ВНИМАНИЕ: сотрёт ВСЁ на разделе!
-mkdir -p /mnt/sda1
-mount /dev/sda1 /mnt/sda1
-mkdir -p /mnt/sda1/torrents/transmission/resume /mnt/sda1/torrents/transmission/torrents /mnt/sda1/torrents/transmission/blocklists /mnt/sda1/torrents/downloads /mnt/sda1/torrents/incomplete
+sh /root/scripts/transmission-setup.sh mount
 ```
 
-Подкаталоги `resume`/`torrents`/`blocklists` внутри config_dir обязательны: init-скрипт создаёт их только когда сам создаёт config_dir; если папка уже была создана ранее, их нет — и демон выдаёт «Unable to save resume file: No such file or directory».
+Скрипт спросит подтверждение стирания («yes» — mkfs.ext4 сотрёт ВСЁ на разделе), смонтирует носитель, создаст дерево каталогов и пропишет автомонтирование в fstab.
 
-Автомонтирование после перезагрузки (LuCI → System → Mount Points, либо):
-
-```bash
-block detect | uci import fstab
-uci set fstab.@mount[-1].enabled='1'
-uci set fstab.@mount[-1].target='/mnt/sda1'
-uci commit fstab
-```
+Подкаталоги `resume`/`torrents`/`blocklists` внутри config_dir обязательны: init-скрипт создаёт их только когда сам создаёт config_dir; если папка уже была создана ранее, их нет — и демон выдаёт «Unable to save resume file: No such file or directory». Скрипт создаёт их всегда. Автомонтирование также видно в LuCI → System → Mount Points.
 
 ### 7.3. Настройка (LuCI или SSH)
 
@@ -416,46 +365,21 @@ uci commit fstab
 **Вариант SSH — полный эквивалент** (LuCI-страница — лишь оболочка над `/etc/config/transmission`):
 
 ```bash
-uci set transmission.@transmission[0].enabled='1'
-uci set transmission.@transmission[0].config_dir='/mnt/sda1/torrents/transmission'
-uci set transmission.@transmission[0].user='transmission'
-uci set transmission.@transmission[0].group='transmission'
-uci set transmission.@transmission[0].download_dir='/mnt/sda1/torrents/downloads'
-uci set transmission.@transmission[0].incomplete_dir='/mnt/sda1/torrents/incomplete'
-uci set transmission.@transmission[0].incomplete_dir_enabled='true'
-uci set transmission.@transmission[0].rpc_enabled='true'
-uci set transmission.@transmission[0].rpc_port='9091'
-uci set transmission.@transmission[0].rpc_whitelist_enabled='false'
-uci set transmission.@transmission[0].peer_port='51413'
-uci commit transmission
+sh /root/scripts/transmission-setup.sh config
 ```
 
-- Если `uci show transmission` пуст — сначала `uci add transmission transmission`.
+Скрипт выставляет все опции (включая обязательный `enabled='1'`), создаёт каталоги, назначает права (`chown -R transmission:transmission` — init-скрипт назначает их только когда создаёт папки сам) и включает автозапуск. Пояснения:
+
 - Boolean-опции этого пакета в UCI пишутся словами `true`/`false`: init-скрипт вставляет их значения в settings.json как есть, а `enabled` читается через config_get_bool.
-- Init-скрипт назначает права папкам только если папки ещё не существуют. Если папки уже созданы от root (как в шаге 7.2) — права нужно назначить вручную:
-
-```bash
-chown -R transmission:transmission /mnt/sda1/torrents
-```
-
-Автозапуск и рестарт:
-
-```bash
-/etc/init.d/transmission enable
-/etc/init.d/transmission restart
-```
+- Если `uci show transmission` пуст или в конфиге несколько секций — запустите `sh /root/scripts/transmission-setup.sh config` ещё раз: секция создаётся только при её отсутствии; лишние пустые секции удаляйте (см. «Диагностика»).
 
 Веб-интерфейс: `http://192.168.0.1:9091` — туда добавляются `.torrent`-файлы и magnet-ссылки. Для Rutracker нужен аккаунт (регистрация), сами `.torrent`-файлы скачиваются в браузере.
 
-### 7.4. Напрямую, мимо VPN
+### 7.4. Напрямую, мимо VPN (встроено в ru-direct.sh v9)
 
-Демон на OpenWrt работает от пользователя `transmission`. Скрипт ru-direct.sh v7 при apply находит этот uid и помечает весь его трафик (nft: `meta skuid` + conntrack для стабильности соединений), а существующее правило `ip rule` уже направляет метку в таблицу 100 → WAN. Итог: трекер, DHT и все пиры — включая зарубежных — идут напрямую, туннель не используется.
+Демон на OpenWrt работает от пользователя `transmission`. Скрипт ru-direct.sh **v9** при apply находит uid этого пользователя и создаёт отдельную nft-таблицу `torrentdirect`: весь трафик демона получает метку `0x2000`, а правило `ip rule` с приоритетом 50 направляет её в таблицу 260 → WAN напрямую. Итог: трекер, DHT и все пиры — включая зарубежных — идут напрямую, туннель не используется.
 
-Обновите скрипт до v7 с ПК и примените:
-
-```powershell
-scp -O ru-direct.sh root@192.168.0.1:/etc/ru-direct.sh
-```
+После apply v9 в таблице rudirect прежних «skuid»-правил больше не будет — они переехали в отдельную таблицу `torrentdirect`. Если до этого правила 0x2000 добавлялись вручную (16.12) — apply их заменит; проверьте, не осталось ли таблицы-дубля: `nft list tables`.
 
 ```bash
 /etc/ru-direct.sh apply
@@ -464,19 +388,18 @@ scp -O ru-direct.sh root@192.168.0.1:/etc/ru-direct.sh
 
 Ожидаемый результат:
 
-- при apply — строка «Transmission найден (uid 224): весь его трафик пойдёт напрямую, мимо VPN» (число может отличаться — скрипт определяет uid сам);
-- в конце вывода check — строка про правила `meta skuid` (это и есть подтверждение прямого пути);
-- во время качания счётчик этих правил растёт — наглядное подтверждение, что пир-трафик идёт через WAN напрямую:
+- при apply — строка «Transmission найден (uid …): весь его трафик пойдёт напрямую, мимо VPN» (число может отличаться — скрипт определяет uid сам); если демон установлен, а пользователя transmission нет — предупреждение;
+- во время качания счётчики таблицы torrentdirect растут — наглядное подтверждение, что пир-трафик идёт через WAN напрямую:
 
 ```bash
-nft list chain inet rudirect output | grep skuid
+nft list chain inet torrentdirect out
 ```
 
 Как быстро определить, куда идёт качание — два замера с интервалом 30–60 секунд во время активной загрузки:
 
-1. `awg show awg` — смотрите строку `transfer`, повторите через минуту. Если RX вырос на сотни МБ — качание идёт ЧЕРЕЗ туннель (шаг 7.4 не применён или uid не совпал). Если RX стоит на месте — путь прямой.
-2. `nft list chain inet rudirect output | grep skuid` — счётчики (bytes/packets) заметно растут между замерами: рост = помеченный (прямой) трафик демона.
-3. Точечно для конкретного пира: `ip route get <IP_пира> mark 65536` — ожидание `via 192.168.1.1 dev eth1`. Без `mark` ответ покажет awg — это норма, метка ставится только трафику демона.
+1. `awg show awg` — смотрите строку `transfer`, повторите через минуту. Если RX вырос на сотни МБ — качание идёт ЧЕРЕЗ туннель (v9 не применён или демон работает от root). Если RX стоит на месте — путь прямой.
+2. `nft list chain inet torrentdirect out` — счётчики (bytes/packets) заметно растут между замерами: рост = помеченный (прямой) трафик демона.
+3. Точечно для конкретного пира: `ip route get <IP_пира> mark 8192` (0x2000) — ожидание `via 192.168.1.1 dev eth1`. Без `mark` ответ покажет awg — это норма, метка ставится только трафику демона (для RU-проверок метка остаётся 65536 = 0x10000).
 
 - Если Transmission установлен позже последнего apply — просто повторите `/etc/ru-direct.sh apply`.
 - Трекер Rutracker (`bt.t-ru.org`) российский — он и так ходил бы напрямую по списку RU-подсетей; правило v7 расширяет это на весь трафик демона.
@@ -489,27 +412,20 @@ nft list chain inet rudirect output | grep skuid
 ### 8.1. Пакеты (SSH, нужен WAN)
 
 ```bash
-apk update
-apk add minidlna luci-app-minidlna
+sh /root/scripts/install.sh dlna
 ```
 
 Если пакет не найден: `apk search minidlna`. После установки в LuCI появится раздел Services → miniDLNA — можно настраивать и там, имена опций те же.
 
 ### 8.2. Настройка через SSH
 
-Фильмы уже лежат в `/mnt/sda1/torrents/downloads` (файлы от transmission — 644/755, пользователь minidlna прочитает их). Для вручную скопированного материала заведите отдельный каталог: `mkdir -p /mnt/sda1/media`.
+Фильмы уже лежат в `/mnt/sda1/torrents/downloads` (файлы от transmission — 644/755, пользователь minidlna прочитает их). Для вручную скопированного материала скрипт создаст отдельный каталог `/mnt/sda1/media`:
 
 ```bash
-uci set minidlna.config.enabled='1'
-uci set minidlna.config.friendly_name='Flint2 DLNA'
-uci set minidlna.config.db_dir='/mnt/sda1/minidlna'
-uci del_list minidlna.config.media_dir='/mnt'
-uci add_list minidlna.config.media_dir='/mnt/sda1/torrents/downloads'
-uci add_list minidlna.config.media_dir='/mnt/sda1/media'
-uci commit minidlna
-/etc/init.d/minidlna enable
-/etc/init.d/minidlna restart
+sh /root/scripts/minidlna-setup.sh
 ```
+
+Скрипт выставляет enabled/friendly_name/db_dir на USB, убирает media_dir='/mnt' (иначе отсканируется весь носитель, включая недокачанные торренты), добавляет каталог торрентов и каталог ручного материала, назначает права базе и рестартует сервис.
 
 Грабли шага 8:
 - **enabled='1' обязателен** — как и у Transmission, init-скрипт молча не стартует демона без этой опции.
@@ -531,14 +447,7 @@ uci commit minidlna
 3) **На Flint 2 открыть порт в файрволе** (трафик будет входом на wan-зону, сам роутер):
 
 ```bash
-uci add firewall rule
-uci set firewall.@rule[-1].name='transmission-peer'
-uci set firewall.@rule[-1].src='wan'
-uci set firewall.@rule[-1].proto='tcp udp'
-uci set firewall.@rule[-1].dest_port='51413'
-uci set firewall.@rule[-1].target='ACCEPT'
-uci commit firewall
-/etc/init.d/firewall restart
+sh /root/scripts/transmission-setup.sh firewall
 ```
 
 4) **Проверка**: порт-чекер (check-host.net или 2ip.ru) с ПК — порт 51413 должен быть «открыт»; на роутере `netstat -tn | grep 51413` — появятся ESTABLISHED-соединения. В веб-морде Transmission у пиров в статусе будет видно входящие подключения.
@@ -551,51 +460,21 @@ RPC 9091 наружу не пробрасываем никогда. Туннел
 
 ### 9.1. Скрипт обновления RU-списка (/etc/ru-update.sh)
 
+Скрипт уже на роутере в /etc/ (кладёт install.ps1). Первый запуск:
+
 ```bash
-cat > /etc/ru-update.sh << 'EOF'
-#!/bin/sh
-# Обновление RU-списка ScaniteX и перезаливка в nft (RU-direct)
-curl -sS --max-time 60 'https://scanitex.com/ru/resources/ip-ranges/ru/download/cidr' -o /tmp/ru-raw.txt || exit 1
-grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}' /tmp/ru-raw.txt | sort -u > /tmp/ru-new.txt
-rm -f /tmp/ru-raw.txt
-COUNT=$(wc -l < /tmp/ru-new.txt)
-[ "$COUNT" -gt 7000 ] || { echo "$(date) — подозрительно мало префиксов ($COUNT), не обновляю"; exit 1; }
-if cmp -s /tmp/ru-new.txt /etc/ru-ipv4-cidr.txt; then
-    echo "$(date) — список не изменился"
-    rm -f /tmp/ru-new.txt
-    exit 0
-fi
-cp /etc/ru-ipv4-cidr.txt /tmp/ru-old.txt
-cp /tmp/ru-new.txt /etc/ru-ipv4-cidr.txt
-if /etc/ru-direct.sh apply; then
-    echo "$(date) — RU-список обновлён: $COUNT префиксов"
-else
-    cp /tmp/ru-old.txt /etc/ru-ipv4-cidr.txt
-    /etc/ru-direct.sh apply
-    echo "$(date) — новая версия не применилась, откат к прежнему списку"
-fi
-rm -f /tmp/ru-new.txt /tmp/ru-old.txt
-EOF
-chmod 755 /etc/ru-update.sh
 sh -n /etc/ru-update.sh
 /etc/ru-update.sh
 ```
 
-Первый запуск заменит список с 8 534 агрегированных префиксов на 11 180 «сырых» — нормально: apply пересоберёт nft-набор. При сбое применeния скрипт сам откатывается к прежнему списку.
+Первый запуск заменит список с 8 534 агрегированных префиксов на 11 180 «сырых» — нормально: apply пересоберёт nft-набор. При сбое применения скрипт сам откатывается к прежнему списку.
 
 ### 9.2. Скрипт бэкапа конфига (/etc/backup.sh)
 
+Скрипт уже на роутере в /etc/. Первый запуск:
+
 ```bash
-cat > /etc/backup.sh << 'EOF'
-#!/bin/sh
-mkdir -p /mnt/sda1/backup
-sysupgrade -b /mnt/sda1/backup/flint2-$(date +%F).tar.gz
-cd /mnt/sda1/backup && ls -t flint2-*.tar.gz 2>/dev/null | tail -n +5 | xargs -r rm -f
-echo "$(date) — бэкап готов"
-EOF
-chmod 755 /etc/backup.sh
-sh -n /etc/backup.sh
-/etc/backup.sh
+sh -n /etc/backup.sh && /etc/backup.sh
 ```
 
 В бэкап попадает /etc (включая настройки и список пакетов) — свежий архив на USB = быстрая точка восстановления. Хранятся последние 4 копии.
@@ -603,15 +482,10 @@ sh -n /etc/backup.sh
 ### 9.3. Планировщик (cron)
 
 ```bash
-cat >> /etc/crontabs/root << 'EOF'
-30 4 * * 1 /etc/ru-update.sh
-0 3 * * 0 /etc/backup.sh
-EOF
-/etc/init.d/cron restart
-cat /etc/crontabs/root
+sh /root/scripts/cron-setup.sh
 ```
 
-RU-список — понедельник 04:30, бэкап — воскресенье 03:00. То же самое видно и в LuCI: Система → Задачи по расписанию.
+RU-список — понедельник 04:30, бэкап — воскресенье 03:00. Скрипт идемпотентен: повторный запуск не создаст дубликаты строк. То же самое видно и в LuCI: Система → Задачи по расписанию.
 
 ## Шаг 10. AdGuard Home — блокировка рекламы на уровне DNS всей сети
 
@@ -620,8 +494,7 @@ RU-список — понедельник 04:30, бэкап — воскрес�
 ### 10.1. Установка
 
 ```bash
-apk update
-apk add adguardhome
+sh /root/scripts/install.sh adguard
 /etc/init.d/adguardhome enable
 /etc/init.d/adguardhome start
 ```
@@ -633,10 +506,10 @@ apk add adguardhome
 dnsmasq держит порт 53, из-за этого AdGuard не сможет к нему привязаться:
 
 ```bash
-uci set dhcp.@dnsmasq[0].port='0'
-uci commit dhcp
-/etc/init.d/dnsmasq restart
+sh /root/scripts/dns-aguard.sh on
 ```
+
+Скрипт выполняет 10.2 и команду из 10.3 (DHCP-опция 6) одним вызовом: порт 53 освобождается, а DHCP сразу продолжает рекламировать 192.168.0.1 — «слепое окно» без DNS минимизировано. До завершения мастера DNS в сети всё равно работать не будет — мастера проходите сразу же.
 
 **Важно (исправлено 15.12):** с этого момента и до завершения шага 10.3 на роутере нет ни одного DNS-резолвера, а dnsmasq с отключённой DNS-частью **перестаёт рекламировать DNS-сервер в DHCP** (опция 6) — новые аренды приходят клиентам без DNS, и Windows на пустом списке стучится в 127.0.0.1, где никто не отвечает («Серверы по умолчанию недоступны», nslookup — Address: 127.0.0.1). Поэтому:
 - выполняйте шаги 10.2 и 10.3 **одним заходом**, не прерываясь;
@@ -649,7 +522,7 @@ uci commit dhcp
 - **DNS-сервер**: слушать «Все интерфейсы», порт 53.
 - Придумайте логин и пароль панели.
 - Поле называется **«Адреса серверов»** (в разделе «Upstream DNS-серверы»; в панели называется не «Верхние DNS», проверено 15.12.2026). Конфигурация с защитой от DNS-подмен провайдера (выверена на живом роутере 15.12.2026, механика — в 10.6):
-  - **«Адреса серверов»**: только `https://1.1.1.1/dns-query` — DoH. Запросы к 1.1.1.1 идут через туннель awg (зарубежный IP → main-таблица) и зашифрованы — провайдер не может подменить ответы для заблокированных доменов.
+  - **«Адреса серверов»**: только `https://9.9.9.9/dns-query` — DoH Quad9 (выверено 16.12.2026). Запросы к 9.9.9.9 идут по закреплённому прямому маршруту через WAN (`sh /root/scripts/dns-aguard.sh direct-route` — после мастера) и зашифрованы: провайдер не может подменить ответы для заблокированных доменов, а DoH-канал не зависит от состояния туннеля. С апстримом 1.1.1.1 через awg так было не всегда: при деградации туннеля DoH не укладывался в таймаут, AGH уходил на провайдерский резерв с заглушками — каскад 16.12 именно об этом.
   - **«Резервные DNS-серверы»**: `192.168.1.1` — DNS терминала провайдера, подхватывается только при недоступности основного апстрима: при мёртвом туннеле DNS остаётся живым (каскад 15.12.2026 не повторится).
   - **«Время ожидания ответов от upstream-серверов»**: 2 с — чтобы при чёрной дыре туннеля резервный подхватывался быстро, а не после 10 секунд ожидания.
   - Режим upstream — любой (при одном апстриме в «Адреса» режим ни на что не влияет).
@@ -661,28 +534,25 @@ uci commit dhcp
 - **Без следующей команды DHCP-клиенты не получат DNS вообще**: dnsmasq с отключённой DNS-частью не рекламирует опцию 6, а AdGuard адреса по DHCP не раздаёт:
 
 ```bash
-uci add_list dhcp.lan.dhcp_option='6,192.168.0.1'
-uci commit dhcp
-/etc/init.d/dnsmasq restart
+sh /root/scripts/dns-aguard.sh dhcp-option
 ```
+
+(dns-aguard.sh on уже добавил эту опцию — команда идемпотентна.)
 
 ### 10.4. Проверка
 
 ```bash
 netstat -lnp | grep :53     # строки с AdGuardHome
 ```
-С ПК: `nslookup ya.ru 192.168.0.1` — ответ приходит; в панели наполняется журнал запросов. Если nslookup перед ответом выдаёт пару «DNS request timed out» — это косметика самого nslookup: реальную задержку проверьте в PowerShell `Measure-Command { Resolve-DnsName ya.ru -Server 192.168.0.1 -Type A }` (проверено 15.12.2026: 31 мс при «таймаутах» nslookup). **Обязательная проверка DHCP:** в PowerShell `ipconfig /renew`, затем `ipconfig /all` — должна быть строка «DNS-серверы: 192.168.0.1» (у простого `/renew` строки DNS нет); если её нет — не выполнена команда dhcp_option из шага 10.3. Реклама пропадёт в телефонах и ТВ — эффект заметите сразу.
+С ПК: `nslookup ya.ru 192.168.0.1` — ответ приходит; в панели наполняется журнал запросов. Если nslookup перед ответом выдаёт пару «DNS request timed out» — это косметика самого nslookup: реальную задержку проверьте в PowerShell `Measure-Command { Resolve-DnsName ya.ru -Server 192.168.0.1 -Type A }` (проверено 15.12.2026: 31 мс при «таймаутах» nslookup). **Обязательная проверка DHCP:** в PowerShell `ipconfig /renew`, затем `ipconfig /all` — должна быть строка «DNS-серверы: 192.168.0.1» (у простого `/renew` строки DNS нет); если её нет — не выполнена команда dhcp_option из шага 10.3. Реклама пропадёт в телефонах и ТВ — эффект заметите сразу. **После смены DNS-пути обязательно флашьте DNS-кэш на клиентах: в PowerShell `ipconfig /flushdns` (проверено 16.12: браузер держал кэш заглушек МГТС — сайт не открывался, хотя DNS уже был исправлен).**
 
 ### 10.5. Вариант без AdGuard: живучий DNS на dnsmasq (проверено 15.12.2026)
 
 Если блокировщик не нужен (или отложен на потом), резольвером роутера остаётся dnsmasq. Главное — отвязать его список серверов от туннеля: по умолчанию dnsmasq берёт DNS-серверы из конфига туннеля (`/tmp/resolv.conf.d/resolv.conf.auto`), и при смерти туннеля все запросы уходят в никуда. Живучая конфигурация:
 
 ```bash
-uci set dhcp.@dnsmasq[0].noresolv='1'
-uci delete dhcp.@dnsmasq[0].server
-uci add_list dhcp.@dnsmasq[0].server='192.168.1.1'
-uci commit dhcp
-/etc/init.d/dnsmasq restart
+sh /root/scripts/dns-survival.sh on
+sh /root/scripts/dns-survival.sh check
 ```
 
 - `noresolv='1'` запрещает dnsmasq читать системный список — DNS больше не зависит от туннеля.
@@ -693,7 +563,7 @@ uci commit dhcp
 Вернуть AdGuard позже: выполните шаги 10.2–10.4 целиком (10.1 пропускайте, если пакет уже стоит).
 
 Грабли шага 10:
-- **Сеть осталась без DNS (на ПК «Серверы по умолчанию недоступны», nslookup — Address: 127.0.0.1)** — мастер не завершён, сервис упал, или прервано между 10.2 и 10.3. Откат: `uci set dhcp.@dnsmasq[0].port='53'; uci commit dhcp; /etc/init.d/dnsmasq restart; /etc/init.d/adguardhome stop`. Нюанс: dnsmasq при port=0 не рекламирует DNS в DHCP, поэтому уже выданные аренды остаются без DNS до конца срока аренды (12 ч) — после отката обновите их: `ipconfig /renew` на Windows (или переподключите сеть на устройстве).
+- **Сеть осталась без DNS (на ПК «Серверы по умолчанию недоступны», nslookup — Address: 127.0.0.1)** — мастер не завершён, сервис упал, или прервано между 10.2 и 10.3. Откат: `sh /root/scripts/dns-aguard.sh off` (вернёт порт 53 dnsmasq'у и остановит AdGuard; затем `ipconfig /renew` на клиентах). Нюанс: dnsmasq при port=0 не рекламирует DNS в DHCP, поэтому уже выданные аренды остаются без DNS до конца срока аренды (12 ч) — после отката обновите их: `ipconfig /renew` на Windows (или переподключите сеть на устройстве).
 - **Мастер ругается, что порт 53 занят** — dnsmasq ещё держит порт: пропущен шаг 10.2.
 - **AdGuard запущен, но панель :3000 недоступна и DNS не отвечает** — при занятом порте 53 AdGuard не «ругается», а умирает в crash loop (проверено 15.12.2026: веб биндится на 0.0.0.0:3000 и UDP 53, на TCP 53 — «address already in use» → fatal, процесс гибнет целиком, серия падений). Диагностика: `logread | grep -i adguard | tail` — видна серия падений; лечение — шаг 10.2 и запуск AdGuard заново.
 - **`udhcpc: no lease, failing` в logread при каждом рестарте dnsmasq** — шум-артефакт, не дефект: адрес на WAN сохраняется, DHCP работает. Игнорировать.
@@ -728,31 +598,15 @@ nslookup <домен> 192.168.0.1
 ### 11.1. Установка и права
 
 ```bash
-apk update
-apk add samba4-server luci-app-samba4 luci-i18n-samba4-ru
-chmod 777 /mnt/sda1
+sh /root/scripts/install.sh samba
+sh /root/scripts/samba-setup.sh
 ```
 
-chmod 777 нужен, чтобы запись без логина работала в корень диска; новые файлы и папки получат нормальные маски (0664/0775).
+chmod 777 нужен, чтобы запись без логина работала в корень диска; новые файлы и папки получат нормальные маски (0664/0775). Оба действия делает скрипт (идемпотентно).
 
-### 11.2. Шара через SSH
+### 11.2. Шара
 
-```bash
-uci set samba4.@samba[0].disabled='0'
-uci set samba4.@samba[0].description='Flint 2 storage'
-uci add samba4 sambashare
-uci set samba4.@sambashare[-1].name='storage'
-uci set samba4.@sambashare[-1].path='/mnt/sda1'
-uci set samba4.@sambashare[-1].read_only='no'
-uci set samba4.@sambashare[-1].guest_ok='yes'
-uci set samba4.@sambashare[-1].create_mask='0664'
-uci set samba4.@sambashare[-1].dir_mask='0775'
-uci commit samba4
-/etc/init.d/samba4 enable
-/etc/init.d/samba4 restart
-```
-
-То же самое есть в LuCI: Сервисы → Network Shares.
+Шара `storage` уже настроена скриптом в 11.1. Другое имя: `sh /root/scripts/samba-setup.sh имя-шары` (идемпотентно — дубля не создаст). То же самое есть в LuCI: Сервисы → Network Shares.
 
 ### 11.3. Доступ
 
@@ -763,8 +617,7 @@ uci commit samba4
 ## Шаг 12. SFTP — нормальный доступ к файлам с ПК
 
 ```bash
-apk update
-apk add openssh-sftp-server
+sh /root/scripts/install.sh sftp
 ```
 
 Всё: Dropbear сам подхватит /usr/libexec/sftp-server. В WinSCP выбирайте протокол SFTP, хост 192.168.0.1, root. Прежний обход `scp -O` продолжает работать, но больше не обязателен.
@@ -774,15 +627,11 @@ apk add openssh-sftp-server
 В 25.12.6 два пакета: vnstat (1.18, старый) и vnstat2 (2.13, современный). Ставим vnstat2 — он конфликтует со старым vnstat, ставить нужно только его. Init-скрипт называется vnstat (внутри — vnstatd 2.x), интерфейсы задаются через UCI.
 
 ```bash
-apk update
-apk add vnstat2 luci-app-vnstat2 luci-i18n-vnstat2-ru
-uci add_list vnstat.@vnstat[0].interface='eth1'
-uci add_list vnstat.@vnstat[0].interface='awg'
-uci add_list vnstat.@vnstat[0].interface='br-lan'
-uci commit vnstat
-/etc/init.d/vnstat enable
-/etc/init.d/vnstat restart
+sh /root/scripts/install.sh vnstat
+sh /root/scripts/vnstat-setup.sh
 ```
+
+Скрипт добавляет интерфейсы eth1/awg/br-lan и включает сервис (идемпотентно).
 
 Просмотр: `vnstat` (сводка), `vnstat -d` (по дням), `vnstat -i eth1` / `vnstat -i awg` / `vnstat -i br-lan`. В LuCI: Статистика → vnStat.
 Интерпретация: eth1 — весь интернет-трафик; awg — сколько уходит через туннель; br-lan — локальный обмен (DLNA, Samba).
@@ -794,22 +643,23 @@ uci commit vnstat
 ### 14.1. Установка и вход
 
 ```bash
-apk update
-apk add tailscale
-/etc/init.d/tailscale enable
-/etc/init.d/tailscale start
-tailscale up --advertise-routes=192.168.0.0/24 --accept-dns=false
+sh /root/scripts/install.sh tailscale
+sh /root/scripts/tailscale-setup.sh up
 ```
+
+Скрипт создаст зону файрвола (14.3) и запустит `tailscale up --advertise-routes=192.168.0.0/24 --accept-dns=false`; в выводе появится ссылка входа.
 
 В выводе появится ссылка вида https://login.tailscale.com/a/… — откройте её на ПК и войдите (Google/Microsoft/GitHub). Роутер появится в консоли https://login.tailscale.com/admin/machines.
 
-**--accept-dns=false обязателен**: без него Tailscale попытается перехватить DNS роутера и конфликтует с AdGuard Home (шаг 10).
+**--accept-dns=false обязателен** — скрипт задаёт его сам: без него Tailscale попытается перехватить DNS роутера и конфликтует с AdGuard Home (шаг 10).
 
 ### 14.2. Одобрить маршрут — самая частая грабля
 
 В консоли admin/machines найдите роутер → «…» → Edit route settings → включите использование subnet routes (192.168.0.0/24) → Save. Без одобрения маршруты на телефоне не появятся — это не баг роутера.
 
 ### 14.3. Файрвол: пропустить tailscale-трафик в LAN
+
+Зону и forwarding уже создал `tailscale-setup.sh up` (подкоманда firewall); блок ниже — справочно:
 
 ```bash
 uci add firewall zone
@@ -849,193 +699,49 @@ apk search -v php8 | grep -E "mod-ctype|mod-filter|mod-dom|mod-simplexml|mod-ses
 
 - `free -m` — запомните `available`: после установки сравните. Ориентир: MariaDB держит в памяти ~100–250 МБ (буферы), php-fpm ~20–40 МБ, nginx ~5–10 МБ.
 - Отдельного пакета `nginx` в фиде нет — ставится полная сборка `nginx-full` (она уже в команде установки ниже), lighttpd не нужен.
-- Из третьей команды вычеркните из команды установки ниже те модули, которые не нашлись: apk откажется ставиться, если хоть одно имя неизвестно.
+- Если из третьей команды не нашёлся какой-то модуль — apk в install.sh web откажется ставиться целиком: вычеркните имя из набора в /root/scripts/install.sh (раздел web).
 
-### 15.1. Установка (одной строкой)
+### 15.1. Установка
 
 ```bash
-apk add nginx-full php8 php8-cli php8-fpm php8-mod-mysqli php8-mod-pdo php8-mod-pdo-mysql php8-mod-curl php8-mod-mbstring php8-mod-gd php8-mod-ctype php8-mod-filter php8-mod-dom php8-mod-simplexml php8-mod-session php8-mod-iconv php8-mod-opcache mariadb-server mariadb-server-extra mariadb-client
+sh /root/scripts/install.sh web
 ```
 
-`mariadb-server` сам подтянет `mariadb-server-base` (init-скрипт и пользователь `mariadb`) и клиентскую библиотеку. `mariadb-server-extra` содержит `mysql_secure_installation` и `mariabackup` — пригодятся.
+Скрипт ставит весь набор (включая `mariadb-server`, который подтянет `mariadb-server-base` — init-скрипт и пользователь `mariadb` — и клиентскую библиотеку; `mariadb-server-extra` содержит `mariabackup`) и печатает свободную память до установки. Если apk отказался («unable to select packages») — одно из имён не нашлось в фиде: проверьте `apk search -v <имя>` (см. 15.0).
 
 Отдельного пакета `nginx` в фиде нет (проверено поиском 14.12) — используется полная сборка `nginx-full` (nginx-full-1.30.7-r1): в ней уже есть всё нужное, включая mime.types и fastcgi_params.
 
-### 15.2. PHP-FPM: сокет, пользователь, часовой пояс
-
-Найдите конфиги (пути зависят от сборки):
+### 15.2. PHP-FPM: сокет, пользователь, часовой пояс — webstack-setup.sh
 
 ```bash
-find /etc -name "www.conf" ; find /etc -name "php.ini"
+sh /root/scripts/webstack-setup.sh all
 ```
 
-В пуле FPM (www.conf) проверьте и при необходимости поправьте:
+Скрипт найдёт конфиги (пути зависят от сборки) и внесёт все исправления прежнего ручного варианта, печатая найденные пути и результаты проверок:
+
+- `listen` в www.conf → unix-сокет `/run/php8-fpm.sock`. Важный нюанс: сам сокет создаёт мастер-процесс FPM от root, а владелец задаётся опциями `listen.owner`/`listen.group` — по умолчанию root:root, и воркеры nginx (nobody) к такому сокету не подключатся (502); скрипт ставит `nobody:nogroup`. Если nogroup отсутствует и FPM ругается «cannot get gid for group nogroup» — замените строку на `listen.mode = 0666`.
+- пользователь пула: пользователя `nginx` пакетами OpenWrt не создаётся — встроенный `nobody` (группа `nogroup`).
+- php.ini: `doc_root` закомментирован (для FPM путь берётся из SCRIPT_FILENAME — иначе «No input file specified.»), часовой пояс `Europe/Moscow`, лимиты загрузок 512M.
+- opcache отключён (`/etc/php8/20_opcache.ini`): в этой ARM-сборке он роняет воркеры FPM сигфолтом на первом выполнении PHP; в CLI тот же PHP работает (`php-cli -v`) — падает только FPM.
+- модули PHP грузятся не из php.ini, а из `/etc/php8/*.ini` (список: `php-cli --ini`); CLI-бинарь называется `php-cli`, имени `php8` не существует.
+- после рестарта скрипт печатает `ls -l /run/php8-fpm.sock` — владелец должен смениться на nobody:nogroup.
+
+### 15.3. nginx: конфиг на 8080, корень сайта на USB — то же в webstack-setup.sh
+
+Уже в составе `webstack-setup.sh all`: nginx переводится на 8080 (80/443 заняты uhttpd/LuCI), UCI-генератор выключается (`uci_enable=false` — иначе он попытается поднять свой сервер на 80 и nginx не стартует), конфиг пишется в /etc/nginx/nginx.conf (корень сайта `/mnt/sda1/www`, логи в /var/log/nginx, `client_max_body_size 512m`), при отсутствии в сборке `fastcgi_params` скрипт создаёт его сам. Затем `nginx -t` (ожидание «syntax is ok» и «test is successful»), enable, restart и проверка — в выводе будет LISTEN на 0.0.0.0:8080.
+
+### 15.4. MariaDB: каталог данных на USB — то же в webstack-setup.sh
+
+Уже в составе `webstack-setup.sh all`: каталог данных переносится на USB (`/mnt/sda1/mariadb`, chown под пользователя mariadb), datadir вписывается в `/etc/mysql/conf.d/50-server.cnf` (конфиги пакета: `my.cnf` — только заголовок и `!includedir`; `60-galera.cnf` не мешает — всё закомментировано), сервис включается (`mysqld.general.enabled='1'` — без опции init-скрипт молча не стартует; опция `init '1'` — при первом старте сам создаёт системные таблицы и делает chown). Первый старт занимает 10–30 секунд; скрипт проверяет прослушивание 3306, а если init не инициализировал базу — сам запускает `mariadb-install-db --user=mariadb --datadir=/mnt/sda1/mariadb` и рестартует. Warning'и при первом старте («--innodb-file-per-table is deprecated», «Could not open mysql.plugin table») — безвредны: второй возникает во время инсталляции, до создания системных таблиц.
+
+### 15.5. Безопасность MariaDB и база под сайт — webstack-setup.sh
 
 ```bash
-grep -nE "^;?(listen|user|group)" /ПУТЬ/www.conf
+sh /root/scripts/webstack-setup.sh secure
+sh /root/scripts/webstack-setup.sh db
 ```
 
-Приведите `listen` к unix-сокету:
-
-```bash
-sed -i "s|^listen = .*|listen = /run/php8-fpm.sock|" /ПУТЬ/www.conf
-```
-
-Важный нюанс: сам сокет создаёт мастер-процесс FPM от root, а владелец сокета определяется опциями `listen.owner`/`listen.group` — по умолчанию root:root с правами 0660, и воркеры nginx (nobody) к такому сокету подключиться не смогут (502). Добавьте в конец www.conf:
-
-```bash
-printf "listen.owner = nobody\nlisten.group = nogroup\n" >> /ПУТЬ/www.conf
-```
-
-Проверка после рестарта: `ls -l /run/php8-fpm.sock` — владелец должен смениться на nobody:nogroup. Если nogroup отсутствует и FPM ругается «cannot get gid for group nogroup» — замените строку на `listen.mode = 0666`.
-
-Пользователь пула: пользователь `nginx` пакетами OpenWrt не создаётся — используйте встроенного `nobody` (группа `nogroup`; если строки `group` в файле нет вовсе, sed её не найдёт — это нормально, FPM возьмёт основную группу пользователя):
-
-```bash
-sed -i -e "s|^;user = .*|user = nobody|" -e "s|^user = .*|user = nobody|" -e "s|^;group = .*|group = nogroup|" -e "s|^group = .*|group = nogroup|" /ПУТЬ/www.conf
-```
-
-В php.ini — три критичных исправления (проверено на живом роутере 14.12) и лимиты загрузок для заливки файлов через сайт:
-
-```bash
-# 1) doc_root в дефолтном php.ini = "/www" — для FPM он ломает разрешение скриптов
-#    («No input file specified.»): FPM берёт путь из SCRIPT_FILENAME, doc_root должен быть ЗАКОММЕНТИРОВАН:
-sed -i 's|^doc_root|;doc_root|' /ПУТЬ/php.ini
-# 2) часовой пояс: в OpenWrt php.ini строки date.timezone может не быть вовсе — добавляем, если нет:
-grep -n "^date.timezone" /ПУТЬ/php.ini || echo 'date.timezone = "Europe/Moscow"' >> /ПУТЬ/php.ini
-# 3) лимиты загрузок:
-sed -i 's|^upload_max_filesize = .*|upload_max_filesize = 512M|' /ПУТЬ/php.ini
-sed -i 's|^post_max_size = .*|post_max_size = 512M|' /ПУТЬ/php.ini
-```
-
-Отключите opcache (критично на этой сборке). Модули PHP грузятся не из php.ini, а из `/etc/php8/*.ini` (список: `php-cli --ini`); в этой сборке opcache роняет воркеры FPM сигфолтом на первом выполнении PHP — секция opcache в phpinfo читает SHM, который в FPM-контексте не инициализируется. На роутере opcache и не нужен:
-
-```bash
-sed -i 's|^zend_extension|;zend_extension|' /etc/php8/20_opcache.ini
-```
-
-Старт и проверка сокета:
-
-```bash
-/etc/init.d/php8-fpm enable
-/etc/init.d/php8-fpm restart
-ls -l /run/php8-fpm.sock
-```
-
-### 15.3. nginx: конфиг на 8080, корень сайта на USB
-
-uhttpd (LuCI) занимает 80/443, поэтому nginx переводим на 8080 и отключаем его UCI-генератор — иначе он попытается поднять свой сервер на 80 и не стартует. Вставьте блок целиком (heredoc с кавычками 'EOF' сохранит `$` как есть):
-
-```bash
-uci set nginx.global.uci_enable='false'
-uci commit nginx
-mkdir -p /var/log/nginx /mnt/sda1/www
-cat > /etc/nginx/nginx.conf <<'EOF'
-user nobody nogroup;
-worker_processes 2;
-error_log /var/log/nginx/error.log warn;
-events {
-  worker_connections 256;
-}
-http {
-  include /etc/nginx/mime.types;
-  default_type application/octet-stream;
-  sendfile on;
-  keepalive_timeout 65;
-  access_log /var/log/nginx/access.log;
-  client_max_body_size 512m;
-  server {
-    listen 8080;
-    server_name _;
-    root /mnt/sda1/www;
-    index index.php index.html;
-    location / {
-      try_files $uri $uri/ /index.php?$query_string;
-    }
-    location ~ \.php$ {
-      include fastcgi_params;
-      fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
-      fastcgi_pass unix:/run/php8-fpm.sock;
-    }
-  }
-}
-EOF
-```
-
-Проверки и старт:
-
-```bash
-ls /etc/nginx/fastcgi_params    # должен существовать (идёт с пакетом nginx)
-nginx -t                         # ожидание: «syntax is ok» и «test is successful»
-/etc/init.d/nginx enable
-/etc/init.d/nginx restart
-netstat -tlnp | grep 8080        # LISTEN на 0.0.0.0:8080
-```
-
-Если fastcgi_params не существует — вместо строки `include fastcgi_params;` добавьте в location:
-
-```nginx
-fastcgi_param QUERY_STRING $query_string;
-fastcgi_param REQUEST_METHOD $request_method;
-fastcgi_param CONTENT_TYPE $content_type;
-fastcgi_param CONTENT_LENGTH $content_length;
-fastcgi_param HTTPS off;
-fastcgi_param REDIRECT_STATUS 200;
-```
-
-### 15.4. MariaDB: каталог данных на USB
-
-Конфиги пакета: `/etc/mysql/my.cnf` — только заголовок и `!includedir /etc/mysql/conf.d/`; главный — `/etc/mysql/conf.d/50-server.cnf` (в нём закомментированный `# datadir = /srv/mysql`); `60-galera.cnf` — настройки кластера Galera, всё закомментировано и не мешает. Init-скрипт называется `/etc/init.d/mysqld` и читает UCI-файл `/etc/config/mysqld`: по умолчанию `enabled '0'` — без включения сервис не стартует; опция `init '1'` — при первом старте скрипт сам создаёт системные таблицы (mysql_install_db) и сам делает chown под пользователя mariadb.
-
-Каталог на USB, datadir в конфиге, включение сервиса:
-
-```bash
-mkdir -p /mnt/sda1/mariadb
-chown -R mariadb:mariadb /mnt/sda1/mariadb
-sed -i 's|^# datadir.*|datadir               = /mnt/sda1/mariadb|' /etc/mysql/conf.d/50-server.cnf
-grep -n datadir /etc/mysql/conf.d/50-server.cnf
-uci set mysqld.general.enabled='1'
-uci commit mysqld
-/etc/init.d/mysqld enable
-/etc/init.d/mysqld start
-```
-
-Первый старт занимает 10–30 секунд (инициализация системных таблиц). Проверка:
-
-```bash
-netstat -tln | grep 3306                       # LISTEN на 127.0.0.1:3306
-ps | grep -iE "maria|mysqld" | grep -v grep    # процесс mysqld от пользователя mariadb
-logread | grep -iE "mysqld|maria" | tail -10   # «ready for connections», сокет /var/run/mysql/mysql.sock
-```
-
-Если init не инициализировал базу:
-
-```bash
-mariadb-install-db --user=mariadb --datadir=/mnt/sda1/mariadb && /etc/init.d/mysqld restart
-```
-
-Warning'и при первом старте («--innodb-file-per-table is deprecated», «Could not open mysql.plugin table») — безвредны: второй возникает во время инсталляции, до создания системных таблиц.
-
-### 15.5. Безопасность MariaDB и база под сайт
-
-```bash
-mysql_secure_installation
-```
-
-Ответы (проверено на живом роутере, MariaDB 11.8): текущий пароль root — просто Enter (он пустой); «Switch to unix_socket authentication?» — Y (root ходит через unix-сокет, пароль не нужен); «Change the root password?» — n; «Remove anonymous users?» — Y; «Disallow root login remotely?» — Y; «Remove test database and access to it?» — Y; «Reload privilege tables now?» — Y.
-
-Создайте базу и пользователя для сайта одним блоком (пароль замените на свой):
-
-```bash
-mysql -u root <<'EOF'
-CREATE DATABASE web CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER 'web'@'localhost' IDENTIFIED BY 'ПАРОЛЬ_web';
-GRANT ALL PRIVILEGES ON web.* TO 'web'@'localhost';
-FLUSH PRIVILEGES;
-EOF
-```
-
-Пользователь `web` получает права только на свою базу — скрипты, ошибочно подключённые с чужими правами, получат «Access denied», это норма.
+`secure` делает «безопасную установку» (эквивалент ответов `mysql_secure_installation`, проверено на живом роутере, MariaDB 11.8): анонимы удалены, root только локально (ходит через unix-сокет без пароля), test-база удалена. `db` создаст базу `web` (utf8mb4_unicode_ci) и пользователя `web`@`localhost` — пароль скрипт спросит интерактивно, в файлах не хранится. Пользователь `web` получает права только на свою базу — скрипты, ошибочно подключённые с чужими правами, получат «Access denied», это норма.
 
 ### 15.6. Проверка связки
 
@@ -1045,21 +751,9 @@ echo '<?php phpinfo(); ?>' > /mnt/sda1/www/index.php
 
 В браузере откройте http://192.168.0.1:8080/ — должна открыться страница phpinfo; в ней ищите секции mysqli и pdo_mysql.
 
-Тест базы (замените ПАРОЛЬ_web на ваш):
+Тест базы уже создан скриптом (`webstack-setup.sh db` записал dbtest.php). Откройте http://192.168.0.1:8080/dbtest.php — ожидание «mysqli OK: …». После проверки удалите: `rm /mnt/sda1/www/dbtest.php`.
 
-```bash
-cat > /mnt/sda1/www/dbtest.php <<'EOF'
-<?php
-$c = @new mysqli("127.0.0.1", "web", "ПАРОЛЬ_web", "web");
-if ($c->connect_error) { die("FAIL: " . $c->connect_error); }
-echo "mysqli OK: " . $c->server_info;
-$c->close();
-EOF
-```
-
-Откройте http://192.168.0.1:8080/dbtest.php — ожидание «OK: MariaDB отвечает». После проверки удалите: `rm /mnt/sda1/www/dbtest.php`.
-
-Если ответ «FAIL: No such file or directory» — MariaDB слушает только unix-сокет: возьмите путь из `grep -n "socket" /ПУТЬ/конфига.cnf` и укажите его шестым аргументом mysqli: `new mysqli(null, "web", "ПАРОЛЬ_web", "web", null, "/путь/сокета.sock")`. Либо сообщите — включим TCP-прослушивание в конфиге.
+Если ответ «FAIL: No such file or directory» — MariaDB слушает только unix-сокет: возьмите путь из `grep -n "socket" /etc/mysql/conf.d/*.cnf` и укажите его шестым аргументом mysqli: `new mysqli(null, "web", "ПАРОЛЬ", "web", null, "/путь/сокета.sock")`. Либо сообщите — включим TCP-прослушивание в конфиге.
 
 ### 15.7. Доступ и остановка
 
@@ -1085,6 +779,8 @@ EOF
 
 ## Диагностика: грабли, на которые реально наступили
 
+Быстрая сводка всех проверок одним вызовом: `sh /root/scripts/status.sh` — система, USB, связность, маршруты, туннель, DNS (с детектором заглушек МГТС), сервисы, порты, cron.
+
 - **«No Such file or directory» при scp** — не та папка или многострочная команда в PowerShell. Все команды на ПК — одной строкой.
 - **`/usr/libexec/sftp-server: not found`** — Dropbear без SFTP; `scp -O`.
 - **apk не находит зависимости** — WAN не поднят: подключите WAN, проверьте `ping 8.8.8.8`, затем `apk update` и повторите установку.
@@ -1097,13 +793,13 @@ EOF
 - **Хендшейка нет, RX ≈ 0, TX растёт** — параметры обфускации (Jc/Jmin/Jmax/S1/S2/H1–H4) не совпадают с серверными.
 - **curl: not found** — его нет в базе: `apk add curl`.
 - **«Transmission not enabled» в логе при работающем демоне** — в `/etc/config/transmission` есть лишняя пустая секция (обычно после повторного `uci add`): init-скрипт обрабатывает все секции по очереди и ругается на пустые. Должна быть ровно одна секция: проверьте `uci show transmission`, дубликат удалите (`uci delete transmission.<id>`, затем `uci commit transmission`).
-- **Демон работает от root, а не от transmission** (в `ps w` колонка владельца — root) — в секции не заполнены user/group; скрипт v7 не сможет пометить его трафик, и качание пойдёт через VPN. Проверка: `uci show transmission | grep -E "user|group"`.
+- **Демон работает от root, а не от transmission** (в `ps w` колонка владельца — root) — в секции не заполнены user/group; скрипт v9 не найдёт uid и предупредит, а качание пойдёт через VPN. Проверка: `uci show transmission | grep -E "user|group"`.
 - **«Error: Unable to save resume file: No such file or directory» в веб-морде, торренты на 0%** — в config_dir нет подкаталогов `resume`/`torrents`/`blocklists` (init-скрипт создаёт их только если сам создаёт config_dir) либо носитель отмонтировался. Проверьте `df -h /mnt/sda1`, создайте каталоги (`mkdir -p /mnt/sda1/torrents/transmission/resume /mnt/sda1/torrents/transmission/torrents /mnt/sda1/torrents/transmission/blocklists`), затем `chown -R transmission:transmission /mnt/sda1/torrents`, `/etc/init.d/transmission restart` и снова Start в веб-морде.
-- **Скорость низкая, хотя путь прямой** — счётчик `meta skuid` учитывает только исходящий трафик демона (ACK, запросы, отдача): при скачивании 4 ГБ там будет лишь ~300 МБ — это норма, а не «потеря». Скорость качания диктует сворм: Inspector → Peers (сколько сидов и с какими каналами). Контрольный тест — заведомо популярная раздача с большим числом сидов.
+- **Скорость низкая, хотя путь прямой** — счётчики таблицы `torrentdirect` учитывают только исходящий трафик демона (ACK, запросы, отдача): при скачивании 4 ГБ там будет лишь ~300 МБ — это норма, а не «потеря». Скорость качания диктует сворм: Inspector → Peers (сколько сидов и с какими каналами). Контрольный тест — заведомо популярная раздача с большим числом сидов.
 - **Сворм большой (сотни/тысячи сидов), а скорость всё равно средняя** — это норма: суммарный аплинк сидов делится между всеми личерами. Роутерный рычаг — больше одновременных подключений: `uci set transmission.@transmission[0].peer_limit_per_torrent='150'`, `uci set transmission.@transmission[0].peer_limit_global='500'`, `uci commit transmission`, `/etc/init.d/transmission restart`. Дополнительный контроль — та же раздача в клиенте на ПК: если и там столько же, скорость даёт сворм, а не схема.
 - **DLNA-сервер не виден на ТВ** — демон не запущен (enabled='1' в `/etc/config/minidlna`, затем `/etc/init.d/minidlna restart`) или ТВ подключён к гостевой сети. Проверка: `netstat -lnp | grep 8200`, `logread | grep minidlna`.
 - **На ТВ файл не проигрывается** — DLNA не транскодирует: нужен кодек, который умеет сам телевизор (HEVC 4K есть не у всех моделей).
-- **После AdGuard Home сеть без DNS** — мастер не завершён или сервис упал: откат по шагу 10.2 (вернуть порт 53 dnsmasq'у и остановить adguardhome).
+- **После AdGuard Home сеть без DNS** — мастер не завершён или сервис упал: откат — `sh /root/scripts/dns-aguard.sh off`.
 - **Windows не открывает \\192.168.0.1\storage** — автообнаружение может не показывать роутер: вбейте путь руками. Запись не идёт — проверьте `chmod 777 /mnt/sda1` и guest_ok='yes'.
 - **С телефона через Tailscale домашние адреса не открываются** — subnet route не одобрен в админ-консоли (шаг 14.2); после одобрения подождите ~30 секунд.
 - **cron не срабатывает** — проверьте файл: `cat /etc/crontabs/root`; применить изменения: `/etc/init.d/cron restart`.
