@@ -20,13 +20,13 @@
 
 | Скрипт | Что делает |
 |---|---|
-| `awg-mgr.sh` | Туннель AWG: ровно один пир (single), apply-conf FILE (полный импорт .conf через SSH), on/off/restart, fail-open, check (SHA-256 `73429e256f7d7f4d4192fb9b13a951488918757253876d6870c2cfef07a701aa`) |
+| `awg-mgr.sh` | Туннель AWG: ровно один пир (single — остаётся пир с живым хендшейком, иначе последний добавленный), apply-conf FILE (полный импорт .conf через SSH; опции обфускации пишутся с фактическим префиксом `awg_` или без него, поддержка полей AWG 2.x), on/off/restart, fail-open, check (SHA-256 `73429e256f7d7f4d4192fb9b13a951488918757253876d6870c2cfef07a701aa`) |
 | `dns-aguard.sh` | AdGuard Home: on (порт 53 → 0 + dhcp_option 6), dhcp-option, direct-route 9.9.9.9 (DoH-канал мимо туннеля), off, check (`8e385d9fe22957c68dc37eef0f6aa97f7c1929834ab7249892100d787c74abc0`) |
 | `dns-survival.sh` | Живучий DNS без AGH: noresolv, апстрим 192.168.1.1 (`36144b998ed5c913e6d549b38fb18f14b91944808851e06cfe5f3b540d6c5cd9`) |
 | `setup-lan.sh` | LAN → 192.168.0.1/24 (адрес аргументом) + WAN-метрика 10 для fail-open (`65b00e9516703315c9ddaf2cd34a288b569be5756e65897ce2bb421b041d31f9`) |
 | `setup-wifi.sh` | Wi-Fi 2,4/5 ГГц: SSID и пароли аргументами или интерактивно; включает и радио, и SSID-секции (`0222338c607bc3c2da178c8c97ae567e30d0d3c16c4fa7ed5cd6e31496c2c50b`) |
 | `install.sh` | Установка пакетов меню или наборами: awg/torrents/dlna/samba/sftp/vnstat/tailscale/adguard/web/all (`3cf865d70a4929b8be3d5959bb3e7937581375527347ee6e7f094cfea16a95dd`) |
-| `status.sh` | Сводка здоровья роутера: система, USB, связность, маршруты, туннель, DNS (с детектором заглушек МГТС), сервисы, порты, cron (`d08ead0fde8c9cc81729ed08756ec65bdda75e916e6779a1ad8beabde7f68e1b`) |
+| `status.sh` | Сводка здоровья роутера: система, USB, связность, маршруты, туннель, DNS (с детектором заглушек МГТС), сервисы, таблица 260, порты, cron (`d08ead0fde8c9cc81729ed08756ec65bdda75e916e6779a1ad8beabde7f68e1b`) |
 | `transmission-setup.sh` | Торренты: mount (форматирование + fstab), config (UCI + права + автозапуск), firewall (51413) (`80f7b65d25273d27a3c2686965bd880cb61a1fa27d69ff72a2aaaaddeae0087d`) |
 | `minidlna-setup.sh` | DLNA: UCI, база на USB, права, рестарт с напоминанием о перезаходе на ТВ (`5a25121422913b6a4d47f8797a976b4100735219480be4f32e8addc191f84192`) |
 | `samba-setup.sh` | Сетевая папка: chmod + шара guest, идемпотентно (`871f0a6abb89173c6c4d955fe139f2bddb243e33e74d239b521d9a05e8827728`) |
