@@ -13,6 +13,13 @@
 
 die() { echo "ОШИБКА: $*"; exit 1; }
 
+# apk update — один раз за вызов (набор all не дёргает индекс 8 раз подряд)
+refresh() {
+    [ -n "$REFRESHED" ] && return 0
+    apk update >/dev/null 2>&1 || echo "ВНИМАНИЕ: apk update не прошёл — проверьте WAN (ping 8.8.8.8)"
+    REFRESHED=1
+}
+
 do_set() {
     case "$1" in
       awg)
@@ -24,35 +31,35 @@ do_set() {
                 /tmp/luci-proto-amneziawg_*.apk /tmp/luci-i18n-amneziawg-ru_*.apk \
             && echo "Готово. Перезагрузите роутер: reboot (модуль ядра подхватится при старте)" ;;
       torrents)
-        apk update >/dev/null 2>&1 || echo "ВНИМАНИЕ: apk update не прошёл — проверьте WAN (ping 8.8.8.8)"
+        refresh
         apk add block-mount kmod-usb-storage kmod-usb-storage-uas kmod-fs-ext4 e2fsprogs \
                 transmission-daemon transmission-web transmission-remote luci-app-transmission
         echo "Если демон не стартует с 'jail: failed to load libpreload-seccomp.so' —"
         echo "доустановите: apk add procd-ujail procd-seccomp" ;;
       dlna)
-        apk update >/dev/null 2>&1 || echo "ВНИМАНИЕ: apk update не прошёл — проверьте WAN"
+        refresh
         apk add minidlna luci-app-minidlna ;;
       samba)
-        apk update >/dev/null 2>&1 || echo "ВНИМАНИЕ: apk update не прошёл — проверьте WAN"
+        refresh
         apk add samba4-server luci-app-samba4 luci-i18n-samba4-ru ;;
       sftp)
-        apk update >/dev/null 2>&1 || echo "ВНИМАНИЕ: apk update не прошёл — проверьте WAN"
+        refresh
         apk add openssh-sftp-server
         echo "SFTP готов: Dropbear сам подхватит /usr/libexec/sftp-server" ;;
       vnstat)
-        apk update >/dev/null 2>&1 || echo "ВНИМАНИЕ: apk update не прошёл — проверьте WAN"
+        refresh
         apk add vnstat2 luci-app-vnstat2 luci-i18n-vnstat2-ru ;;
       tailscale)
-        apk update >/dev/null 2>&1 || echo "ВНИМАНИЕ: apk update не прошёл — проверьте WAN"
+        refresh
         apk add tailscale
         echo "Далее: sh /root/scripts/tailscale-setup.sh (зоны файрвола + tailscale up)" ;;
       adguard)
-        apk update >/dev/null 2>&1 || echo "ВНИМАНИЕ: apk update не прошёл — проверьте WAN"
+        refresh
         apk add adguardhome
         echo "Далее: sh /root/scripts/dns-aguard.sh on (освободить порт 53),"
         echo "затем мастер http://192.168.0.1:3000, затем dns-aguard.sh dhcp-option и direct-route" ;;
       web)
-        apk update >/dev/null 2>&1 || echo "ВНИМАНИЕ: apk update не прошёл — проверьте WAN"
+        refresh
         echo "== Память до установки (free -m):"
         free -m | head -n 3
         apk add nginx-full php8 php8-cli php8-fpm php8-mod-mysqli php8-mod-pdo php8-mod-pdo-mysql \

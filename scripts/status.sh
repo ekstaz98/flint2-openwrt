@@ -34,6 +34,8 @@ echo "-- RU (77.88.8.8 mark 65536) — ожидание via ... dev eth1:"
 ip route get 77.88.8.8 mark 65536 2>/dev/null | head -n1
 echo "-- Не-RU (8.8.8.8) — ожидание dev awg:"
 ip route get 8.8.8.8 2>/dev/null | head -n1
+echo "-- таблица 260 (торренты: default через WAN + локальные сети br-lan/tailscale0):"
+ip route show table 260 2>/dev/null || echo "пусто"
 
 line "Туннель AmneziaWG"
 awg show awg 2>/dev/null | tail -n 8 || echo "интерфейс не поднят — awg-mgr.sh on (или check)"
@@ -61,8 +63,9 @@ line "Сервисы"
 for s in uhttpd nginx php8-fpm mysqld transmission minidlna samba4 tailscale adguardhome cron vnstat; do
     if [ -f "/etc/init.d/$s" ]; then
         if /etc/init.d/$s enabled 2>/dev/null; then EN=включён; else EN=выключен; fi
-        ST=$(/etc/init.d/$s status 2>/dev/null)
-        [ -n "$ST" ] || ST="?"
+        # у части init-скриптов (php8-fpm) нет команды status — печатают usage
+        ST=$(/etc/init.d/$s status 2>/dev/null | head -n1)
+        case "$ST" in *"Syntax:"*|*"Available commands"*|"") ST="?" ;; esac
         printf "  %-12s %s (%s)\n" "$s" "$EN" "$ST"
     fi
 done

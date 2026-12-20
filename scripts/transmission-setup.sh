@@ -62,6 +62,8 @@ cmd_config() {
     uci set transmission.@transmission[0].rpc_enabled=true
     uci set transmission.@transmission[0].rpc_port=9091
     uci set transmission.@transmission[0].rpc_whitelist_enabled=false
+    uci set transmission.@transmission[0].rpc_whitelist='127.0.0.1,192.168.0.*'
+    uci set transmission.@transmission[0].rpc_host_whitelist='127.0.0.1,192.168.0.*'
     uci set transmission.@transmission[0].peer_port=51413
     uci commit transmission
     # папки созданы скриптом (не init-скриптом) — права назначаем сами

@@ -102,3 +102,17 @@
 213.184.224.0/19
 217.21.32.0/19
 217.23.112.0/20
+
+# --- YouTube upload direct (17.12.2026): ТОЛЬКО загрузка, просмотр остаётся в туннеле ---
+# Прямо идут: studio.youtube.com (веб-интерфейс студии), upload.youtube.com,
+# jnn-pa.googleapis.com — Ingest API (байты загружаемого видео), yt3.ggpht.com (миниатюры).
+# Просмотр youtube.com и стриминг googlevideo.com НЕ включены — идут через туннель awg.
+# Источник: DoH-резолв dns.google от 17.12.2026. Google ротирует адреса: если upload замедлился,
+# пере-резолвить домены (https://dns.google/resolve?name=<домен>&type=A: studio.youtube.com,
+# upload.youtube.com, jnn-pa.googleapis.com), заменить секцию и повторить /etc/ru-direct.sh apply
+# 142.250.147.0/24 — upload.youtube.com
+142.250.147.0/24
+# 142.251.127.0/24 — studio.youtube.com и yt3.ggpht.com (миниатюры)
+142.251.127.0/24
+# 172.217.112.0/21 — jnn-pa.googleapis.com — Ingest API, сюда идут байты загружаемого видео
+172.217.112.0/21

@@ -28,9 +28,17 @@ uci -q get minidlna.config >/dev/null || die "секция minidlna.config не 
 uci set minidlna.config.enabled=1
 uci set minidlna.config.friendly_name='Flint2 DLNA'
 uci set minidlna.config.db_dir=/mnt/sda1/minidlna
+uci set minidlna.config.inotify=1
 uci -q del_list minidlna.config.media_dir='/mnt'
-uci add_list minidlna.config.media_dir=/mnt/sda1/torrents/downloads
-uci add_list minidlna.config.media_dir="$MEDIA2"
+# идемпотентно: не дублировать каталоги при повторном запуске
+add_media_dir() {
+    case " $(uci -q get minidlna.config.media_dir) " in
+        *" $1 "*) ;;
+        *) uci add_list minidlna.config.media_dir="$1" ;;
+    esac
+}
+add_media_dir /mnt/sda1/torrents/downloads
+add_media_dir "$MEDIA2"
 uci commit minidlna
 # db_dir создан скриптом — права вручную
 mkdir -p /mnt/sda1/minidlna

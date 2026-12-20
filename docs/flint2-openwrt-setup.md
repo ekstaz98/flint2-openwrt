@@ -1,6 +1,6 @@
 # GL.iNet GL-MT6000 (Flint 2): OpenWrt 25.12.6 + AmneziaWG
 
-*Версия инструкции: 8.0 (обновлено 16.12.2026: инструкция переведена на скрипты — все шаги командной строки выполняются набором из 17 скриптов в scripts/ вместо копипаста команд; загрузка всего набора на роутер — одним действием tools/install.ps1 (шаг 2.5). ru-direct.sh v9: трафик Transmission напрямую встроен в скрипт — отдельная таблица nft torrentdirect (fwmark 0x2000 → таблица 260), skuid-правила из rudirect убраны. Апстрим AdGuard Home изменён на DoH https://9.9.9.9/dns-query с закреплённым прямым маршрутом (dns-aguard.sh) — DoH-канал шифрован и не зависит от туннеля (выверено 16.12: заглушки МГТС для заблокированных доменов обходятся именно так; урок дня — после смены DNS-пути обязательно ipconfig /flushdns на клиентах). Ручными остаются только GUI-шаги: прошивка, мастера LuCI/AdGuard/Tailscale-админка, проброс на ZTE. Ранее (7.2, 15.12): перевыпуск конфигурации AWG как штатная реакция на мёртвый endpoint, ловушка повторного импорта (Route Allowed IPs и ::/0 сбрасываются), fail-open без ifdown, подтверждены DNS-подмены МГТС (для заблокированных доменов провайдерский DNS отдаёт заглушки — chatgpt.com как пример), DoH-каскад AGH, безопасный шаг 10.2 (без него DHCP-клиенты оставались вовсе без DNS), раздел 10.5 — живучий DNS без AGH, шаг 10 выверен на живом роутере). Полностью собранная и выверенная на реальном роутере конфигурация; переноса настроек со старого роутера не требуется. Разделы «Диагностика» содержат конкретные грабли, на которые реально наступили.*
+*Версия инструкции: 8.2 (обновлено 20.12.2026: исправления после ревизии и проверки на живом роутере — в таблицу 260 добавлены локальные маршруты LAN/Tailscale, из-за отсутствия которых не открывалась веб-морда Transmission :9091 (ru-direct.sh v10); install.ps1: создаётся /root/scripts и исправлен запуск ssh (было `ssh -O`); ru-update.sh работает через wget (curl в базовой системе нет); dns-aguard.sh on сразу ставит DHCP-опцию 6, как и было написано в инструкции; awg-mgr.sh single оставляет живой пир (при двух импортах рабочим может быть второй) и apply-conf пишет опции обфускации с фактическим префиксом awg_ (пакет 25.12.6) плюс поля AmneziaWG 2.x, а также принимает несколько Address через запятую; minidlna-setup.sh идемпотентен и включает inotify; install.sh делает apk update один раз за вызов; extra-cidr.txt синхронизирован с роутером (107 префиксов, добавлен прямой YouTube upload). Ранее 20.12.2026: добавлен шаг 2.6 — fw-update.sh, проверка и скачивание обновлений прошивки с контролем совместимости пакетов AmneziaWG. Ранее 16.12.2026: инструкция переведена на скрипты — все шаги командной строки выполняются набором из 18 скриптов в scripts/ вместо копипаста команд; загрузка всего набора на роутер — одним действием tools/install.ps1 (шаг 2.5); ru-direct.sh: трафик Transmission напрямую (отдельная таблица nft torrentdirect, fwmark 0x2000 → таблица 260); апстрим AdGuard Home — DoH https://9.9.9.9/dns-query с закреплённым прямым маршрутом (dns-aguard.sh); урок дня — после смены DNS-пути обязательно ipconfig /flushdns на клиентах. Ручными остаются только GUI-шаги: прошивка, мастера LuCI/AdGuard/Tailscale-админка, проброс на ZTE. Ранее (7.2, 15.12): перевыпуск конфигурации AWG как штатная реакция на мёртвый endpoint, ловушка повторного импорта (Route Allowed IPs и ::/0 сбрасываются), fail-open без ifdown, подтверждены DNS-подмены МГТС (для заблокированных доменов провайдерский DNS отдаёт заглушки — chatgpt.com как пример), DoH-каскад AGH, безопасный шаг 10.2 (без него DHCP-клиенты оставались вовсе без DNS), раздел 10.5 — живучий DNS без AGH, шаг 10 выверен на живом роутере). Полностью собранная и выверенная на реальном роутере конфигурация; переноса настроек со старого роутера не требуется. Разделы «Диагностика» содержат конкретные грабли, на которые реально наступили.*
 
 ## Что скачано (в папке downloads/)
 
@@ -12,30 +12,31 @@
 | `luci-proto-amneziawg_v25.12.6_aarch64_cortex-a53_mediatek_filogic.apk` | Поддержка протокола в веб-интерфейсе LuCI |
 | `luci-i18n-amneziawg-ru_v25.12.6_aarch64_cortex-a53_mediatek_filogic.apk` | Русский язык для интерфейса AmneziaWG |
 | `ru-ipv4-cidr.txt` | 8 534 российских IPv4-подсети (CIDR), слитые без пересечений (ScaniteX, 10.12.2026) |
-| `ru-direct.sh` | Скрипт split tunnel: маркирует RU-трафик, направляет в обход туннеля; файл исключений `extra-cidr.txt` — зарубежные подсети с прямым путём; с v9 весь трафик демона Transmission идёт напрямую, мимо VPN — встроено в скрипт (отдельная таблица nft `torrentdirect`, fwmark 0x2000 → таблица 260; 220 строк, SHA-256 `ef99791e102441667ba64b2b4b4b1e9afd52f1eba42a3dfe7f02857e51425039`) |
-| `extra-cidr.txt` | 104 IPv4-подсети вне RU с прямым путём (Беларусь: ScaniteX + ipdeny, слито без пересечений, 15.12.2026; включает 87.232.64.0/21 — hoster.by/pcbridge.by), 1 620 байт, SHA-256 `8472695c3897da14bc0ca0add05cb434e409a2819f0dca84581099ed5a332c13` |
-| `install.ps1` (в папке tools/) | Загрузка репозитория на роутер одним действием: data → /etc/, ru-direct.sh/ru-update.sh/backup.sh → /etc/, остальные скрипты → /root/scripts/, пакеты apk → /tmp/; опционально сразу запускает скрипт (-Run). SHA-256 `da019d08d633e409f403d4090c5732a917e8e62e99da72ffdc41d720d32de70d` |
+| `ru-direct.sh` | Скрипт split tunnel: маркирует RU-трафик, направляет в обход туннеля; файл исключений `extra-cidr.txt` — зарубежные подсети с прямым путём; с v10 весь трафик демона Transmission идёт напрямую, мимо VPN — встроено в скрипт (отдельная таблица nft `torrentdirect`, fwmark 0x2000 → таблица 260), при этом в таблицу 260 добавлены локальные маршруты (LAN → br-lan, Tailscale → tailscale0) — иначе ответы демона клиентам LAN уходили в WAN и веб-морда :9091 не открывалась; 234 строки, SHA-256 `333924ad3f970574751608db79a82bf9d59b0271f7aaabdb84cf52c8962dd3f9`) |
+| `extra-cidr.txt` | 107 IPv4-подсетей вне RU с прямым путём: Беларусь (ScaniteX + ipdeny, слито без пересечений; включает 87.232.64.0/21 — hoster.by/pcbridge.by) + секция YouTube upload direct (17.12.2026: `142.250.147.0/24` upload.youtube.com, `142.251.127.0/24` studio.youtube.com и yt3.ggpht.com, `172.217.112.0/21` jnn-pa.googleapis.com; просмотр youtube.com/googlevideo.com остаётся в туннеле), 2 791 байт, SHA-256 `ac6946523175240c0a966ac39b56de88899770f063652df36df7517d21eb105a` |
+| `install.ps1` (в папке tools/) | Загрузка репозитория на роутер одним действием: создаёт /root/scripts, data → /etc/, ru-direct.sh/ru-update.sh/backup.sh → /etc/, остальные скрипты → /root/scripts/, пакеты apk → /tmp/; проверяет код возврата каждого scp/ssh; опционально сразу запускает скрипт (-Run). SHA-256 `385df94495726c76ad9b8c47e018e171f34f10635ca65f6c37fa07c94177eccb` |
 
 Скрипты автоматизации (scripts/; на роутере — /root/scripts/, кроме ru-direct.sh/ru-update.sh/backup.sh → /etc/):
 
 | Скрипт | Что делает |
 |---|---|
-| `awg-mgr.sh` | Туннель AWG: ровно один пир (single), apply-conf FILE (полный импорт .conf через SSH), on/off/restart, fail-open, check (SHA-256 `62ac6927016dfa3e89debb8a67f5f651af8da3c1d5889f6f2e55a70d5eafda8f`) |
-| `dns-aguard.sh` | AdGuard Home: on (порт 53 → 0 + dhcp_option 6), dhcp-option, direct-route 9.9.9.9 (DoH-канал мимо туннеля), off, check (`b6cf4e0899de2dbc921175ab7697cdeeb3ccb2a7e9825e3d3b614dc6fd859673`) |
+| `awg-mgr.sh` | Туннель AWG: ровно один пир (single), apply-conf FILE (полный импорт .conf через SSH), on/off/restart, fail-open, check (SHA-256 `73429e256f7d7f4d4192fb9b13a951488918757253876d6870c2cfef07a701aa`) |
+| `dns-aguard.sh` | AdGuard Home: on (порт 53 → 0 + dhcp_option 6), dhcp-option, direct-route 9.9.9.9 (DoH-канал мимо туннеля), off, check (`8e385d9fe22957c68dc37eef0f6aa97f7c1929834ab7249892100d787c74abc0`) |
 | `dns-survival.sh` | Живучий DNS без AGH: noresolv, апстрим 192.168.1.1 (`36144b998ed5c913e6d549b38fb18f14b91944808851e06cfe5f3b540d6c5cd9`) |
 | `setup-lan.sh` | LAN → 192.168.0.1/24 (адрес аргументом) + WAN-метрика 10 для fail-open (`65b00e9516703315c9ddaf2cd34a288b569be5756e65897ce2bb421b041d31f9`) |
 | `setup-wifi.sh` | Wi-Fi 2,4/5 ГГц: SSID и пароли аргументами или интерактивно; включает и радио, и SSID-секции (`0222338c607bc3c2da178c8c97ae567e30d0d3c16c4fa7ed5cd6e31496c2c50b`) |
-| `install.sh` | Установка пакетов меню или наборами: awg/torrents/dlna/samba/sftp/vnstat/tailscale/adguard/web/all (`ec964df618a34157a0d90e2c6c80a1912d31b5e5cb84eea3fcc72a722b77a833`) |
-| `status.sh` | Сводка здоровья роутера: система, USB, связность, маршруты, туннель, DNS (с детектором заглушек МГТС), сервисы, порты, cron (`9fa82d3aa2e8265c1e925371b90f7f7af067ec601e7e29b60b6e876a6cd1c2e1`) |
-| `transmission-setup.sh` | Торренты: mount (форматирование + fstab), config (UCI + права + автозапуск), firewall (51413) (`877bdbe28142c98788abe23b101b09e5ee3881b7f06c2c7ed0cc0c0135496897`) |
-| `minidlna-setup.sh` | DLNA: UCI, база на USB, права, рестарт с напоминанием о перезаходе на ТВ (`686b452913f037c27559f63bdde2fad485c09b1f1431949103d51627b626aef8`) |
+| `install.sh` | Установка пакетов меню или наборами: awg/torrents/dlna/samba/sftp/vnstat/tailscale/adguard/web/all (`3cf865d70a4929b8be3d5959bb3e7937581375527347ee6e7f094cfea16a95dd`) |
+| `status.sh` | Сводка здоровья роутера: система, USB, связность, маршруты, туннель, DNS (с детектором заглушек МГТС), сервисы, порты, cron (`d08ead0fde8c9cc81729ed08756ec65bdda75e916e6779a1ad8beabde7f68e1b`) |
+| `transmission-setup.sh` | Торренты: mount (форматирование + fstab), config (UCI + права + автозапуск), firewall (51413) (`80f7b65d25273d27a3c2686965bd880cb61a1fa27d69ff72a2aaaaddeae0087d`) |
+| `minidlna-setup.sh` | DLNA: UCI, база на USB, права, рестарт с напоминанием о перезаходе на ТВ (`5a25121422913b6a4d47f8797a976b4100735219480be4f32e8addc191f84192`) |
 | `samba-setup.sh` | Сетевая папка: chmod + шара guest, идемпотентно (`871f0a6abb89173c6c4d955fe139f2bddb243e33e74d239b521d9a05e8827728`) |
 | `vnstat-setup.sh` | Учёт трафика по интерфейсам eth1/awg/br-lan (`f81380e852471ec7cd8d1af010c58aab5ba5a601238fb9dbda7ea992a4c01956`) |
 | `tailscale-setup.sh` | Зоны файрвола + tailscale up со ссылкой входа и напоминанием об одобрении маршрута (`e3cbb3779cba193404401eaaa8e4f1f403bf82a622982f7e97c3aed112265b4d`) |
 | `webstack-setup.sh` | nginx + PHP-FPM + MariaDB: конфиги, сокет, opcache off, datadir на USB; подкоманды all/secure/db (`8c83257c5e691621529dbafe30af2dc0aa587fdaaf3f623d712acb51059779e8`) |
-| `ru-update.sh` (→ /etc/) | Обновление RU-списка с валидацией количества и откатом (`55c99cb6566c8297433907aeb8f465152b9e3317b2341d01c3279676c586bc63`) |
+| `ru-update.sh` (→ /etc/) | Обновление RU-списка с валидацией количества и откатом (`9694eaff06af6720257bbf85f68cc35f6d144444e8730bd060c22973a53c6701`) |
 | `backup.sh` (→ /etc/) | Бэкап конфига на USB, хранит последние 4 копии (`8527a568a414fd346ad879eb555d4f809a76174ef0ee84f9a1853af61fa52aaa`) |
 | `cron-setup.sh` | Расписание: ru-update понедельник 04:30, backup воскресенье 03:00, идемпотентно (`993f03a73bd56f893522d3218bd37a91b29ae54c19fcb845cc4ce6bfd3eac9ef`) |
+| `fw-update.sh` | Обновление прошивки: проверка последнего стабильного релиза OpenWrt, контроль совместимости AmneziaWG (kmod под конкретное ядро), скачивание sysupgrade.bin + sha256sums (сверка) и 4 APK AWG в /tmp; прошивку не выполняет — sysupgrade -k вручную (`987f08643a384853f078d7c75b3e2af55357ba669659e015206cd075e605711c`) |
 
 Быстрая проверка всего разом: `sh /root/scripts/status.sh`.
 
@@ -71,6 +72,49 @@ powershell -ExecutionPolicy Bypass -File tools\install.ps1 -Ip 192.168.1.1
 ```
 
 install.ps1 положит: файлы из data/ и скрипты ru-direct.sh / ru-update.sh / backup.sh — в /etc/, остальные скрипты — в /root/scripts/, пакеты из packages/ — в /tmp/. При первом подключении вопрос о fingerprint — ответьте `yes`; ошибка «No Such file or directory» — вы не в корне репозитория. Для scp-флага `-O` ничего делать не нужно — скрипт использует его сам.
+
+## Шаг 2.6. Обновление прошивки OpenWrt (fw-update.sh)
+
+Модуль AmneziaWG собирается под конкретное ядро: для нового релиза OpenWrt нужны свежие пакеты, а с несовпадающим ABI старый kmod не заведётся — туннель после прошивки останется мёртвым. Скрипт не даст сделать обновление «наугад»:
+
+```bash
+sh /root/scripts/fw-update.sh check     # только проверить, ничего не качает
+sh /root/scripts/fw-update.sh           # проверить и скачать при готовности (это режим full)
+```
+
+Скрипт определяет текущую версию и профиль роутера (из /tmp/sysinfo/board_name), находит последнюю стабильную версию на downloads.openwrt.org (RC-версии игнорирует) и при доступном обновлении:
+
+- проверяет GitHub-релизы AmneziaWG (github.com/Slava-Shchipunov/awg-openwrt): выпущены ли все четыре пакета (`kmod-amneziawg`, `amneziawg-tools`, `luci-proto-amneziawg`, `luci-i18n-amneziawg-ru`) под новый релиз;
+- если да — скачивает в /tmp: sysupgrade.bin новой версии, официальные sha256sums (SHA-256 сверяется автоматически) и 4 APK AWG;
+- если нет — качать прошивку отказывается (код возврата 2) и печатает, какой релиз AWG ждём. Обойти можно `sh /root/scripts/fw-update.sh full --force`, но после такого обновления туннель не поднимется, пока пакеты не выйдут.
+
+Прошивку скрипт НЕ выполняет — запускаете сами:
+
+```bash
+sh /etc/backup.sh   # свежий бэкап конфига на USB
+sysupgrade -k /tmp/openwrt-<версия>-mediatek-filogic-glinet_gl-mt6000-squashfs-sysupgrade.bin
+```
+
+либо LuCI → System → Backup/Flash Firmware с галкой **Keep settings and configuration**. Всегда только sysupgrade.bin — factory.bin прошивать нельзя.
+
+**До прошивки** (когда скрипт скачал всё): обновите packages/ в репозитории новыми APK, забрав их с роутера (и удалив файлы со старым номером версии):
+
+```powershell
+scp -O "root@192.168.0.1:/tmp/*_aarch64_cortex-a53_mediatek_filogic.apk" packages\
+```
+
+Тогда install.ps1 (шаг 2.5) после прошивки зальёт в /tmp уже совместимые пакеты.
+
+**Что сохраняется, а что нет.** «Keep settings» переносит только то, что перечислено в /etc/sysupgrade.conf: конфиги /etc/config (включая секцию amneziawg в network), скрипты из /etc и /root/scripts. Установленные через apk пакеты теряются — overlay пересоздаётся. Данные на /mnt/sda1 (торренты, DLNA-база, базы MariaDB, бэкапы) прошивка не трогает.
+
+**После прошивки — по порядку:**
+
+1. Дождитесь загрузки; SSH по тому же IP (LAN сохранится).
+2. `powershell -ExecutionPolicy Bypass -File tools\install.ps1 -Ip 192.168.0.1` (шаг 2.5) — раскладывает скрипты, данные и обновлённые пакеты из packages/ в /tmp/.
+3. `sh /root/scripts/install.sh all` — пакеты заново; apk требует рабочий WAN (шаг 4.2), он уже подключён.
+4. Конфигурация LuCI, AdGuard Home, Tailscale и туннель AWG сохраняются прошивкой; сводная проверка — `sh /root/scripts/status.sh`.
+
+Проверять обновления достаточно раз в месяц (или по релизным заметкам OpenWrt): если стоит последняя версия, скрипт просто напечатает это и завершится.
 
 ## Шаг 3. Базовая настройка
 
@@ -133,7 +177,7 @@ sh /root/scripts/install.sh awg
 reboot
 ```
 
-Модуль ядра AmneziaWG подхватится при старте. Кстати, `curl` в базовой системе нет — если понадобится, ставится `apk add curl`.
+Модуль ядра AmneziaWG подхватится при старте. Кстати, `curl` в базовой системе нет — скрипты обходятся встроенным `wget` (ru-update.sh использует его с откатом на curl, если тот установлен); при желании ставится `apk add curl`.
 
 ## Шаг 5. Настройка туннеля AmneziaWG
 
@@ -195,7 +239,7 @@ ifdown awg && ifup awg
 
 - Private key клиента; IP Addresses из конфига сервера (например 100.110.5.201/32); Listen Port — `random`; Bring up on boot — включено.
 - Peer: публичный ключ сервера, `Allowed IPs` = `0.0.0.0/0`, `Endpoint` = `адрес:порт`, Persistent Keep Alive 25, галочка **Route Allowed IPs** включена, No Host Routes — снят.
-- Обфускационные параметры сервера (`Jc`, `Jmin`, `Jmax`, `S1`, `S2`, `H1`–`H4`) впишите в поля интерфейса вручную: должны совпадать байт в байт, иначе туннель молча не поднимется.
+- Обфускационные параметры сервера впишите в поля интерфейса вручную: должны совпадать байт в байт, иначе туннель молча не поднимется. Базовый набор AmneziaWG 1.x — `Jc`, `Jmin`, `Jmax`, `S1`, `S2`, `H1`–`H4`; в AmneziaWG 2.x (пакет `luci-proto-amneziawg` 25.12.6) добавляются `S3`, `S4`, `I1`–`I5`, `HeaderProtectionKey`, `ContentPaddingAddition`, `RekeyAfterTime`, `RekeyTimeout`, `RejectAfterTime`, `KeepaliveTimeout`, `MaxHandshakeAttempts`, `RandomTrailers`, `DisableCookies`. Проще не заполнять руками, а применять `.conf` скриптом `awg-mgr.sh apply-conf` — он понимает оба набора.
 
 ### 5.4. Зона фаервола и проверка
 
@@ -231,14 +275,20 @@ sh /root/scripts/awg-mgr.sh check    # состояние: хендшейк, м�
 | Поле `.conf` | uci |
 |---|---|
 | PrivateKey | `network.awg.private_key` |
-| Address | `network.awg.addresses` (список) |
-| Jc/Jmin/Jmax/S1/S2/H1–H4 | `network.awg.jc`, `jmin`, `jmax`, `s1`, `s2`, `h1`–`h4` |
+| Address | `network.awg.addresses` (список; несколько адресов через запятую — скрипт разложит) |
+| Jc/Jmin/Jmax/S1/S2 | `network.awg.awg_jc`, `awg_jmin`, `awg_jmax`, `awg_s1`, `awg_s2` |
+| S3/S4/I1–I5 | `network.awg.awg_s3`, `awg_s4`, `awg_i1`–`awg_i5` |
+| HeaderProtectionKey / ContentPaddingAddition | `network.awg.awg_header_protection_key`, `awg_content_padding_addition` |
+| RekeyAfterTime / RekeyTimeout / RejectAfterTime / KeepaliveTimeout / MaxHandshakeAttempts | `network.awg.awg_rekey_after_time`, `awg_rekey_timeout`, `awg_reject_after_time`, `awg_keepalive_timeout`, `awg_max_handshake_attempts` |
+| RandomTrailers / DisableCookies | `network.awg.awg_random_trailers`, `awg_disable_cookies` |
 | PublicKey | `network.@amneziawg_awg[0].public_key` |
 | PresharedKey | `network.@amneziawg_awg[0].preshared_key` |
 | AllowedIPs | `network.@amneziawg_awg[0].allowed_ips` |
 | Endpoint | `network.@amneziawg_awg[0].endpoint_host` + `endpoint_port` |
 | PersistentKeepalive | `network.@amneziawg_awg[0].persistent_keepalive` |
 | DNS | игнорировать — DNS решает dnsmasq/AdGuard |
+
+Префикс `awg_` — у пакета `luci-proto-amneziawg` 25.12.6 (так его читает `/lib/netifd/proto/amneziawg.sh`: `proto_config_add_string "awg_jc"…`); в старых сборках опции были без префикса (`network.awg.jc`). `awg-mgr.sh apply-conf` определяет префикс сам по файлу протокола — руками сверяйте `uci show network.awg` до и после.
 
 ```bash
 scp -O awg-client.conf root@192.168.0.1:/tmp/          # с ПК
@@ -247,7 +297,7 @@ sh /root/scripts/awg-mgr.sh check
 ```
 
 Важные правила (проверено 16.12):
-- LuCI-импорт **ДОБАВЛЯЕТ** секцию пира: при двух пирах протокол снимает allowed_ips у одного в рантайме и маршруты теряются. Ровно один пир гарантирует `sh /root/scripts/awg-mgr.sh single` — запускайте его после каждого LuCI-импорта.
+- LuCI-импорт **ДОБАВЛЯЕТ** секцию пира: при двух пирах протокол снимает allowed_ips у одного в рантайме и маршруты теряются. Ровно один пир гарантирует `sh /root/scripts/awg-mgr.sh single` — запускайте его после каждого LuCI-импорта. Скрипт оставляет **живой** пир (по свежему хендшейку в `awg show awg`), а если живых нет — последний добавленный; при двух импортах разных конфигов рабочим может оказаться именно второй, поэтому «оставить первый» — неверно.
 - Если сервер не раздаёт IPv6 (ifstatus awg даёт пустой `ipv6-address`), скрипт сам уберёт `::/0` из allowed_ips.
 - DNS из .conf скрипт игнорирует — на шлюзе DNS решает dnsmasq/AdGuard (шаг 10).
 - PrivateKey в выводах не печатается; старые параметры обфускации, которых нет в новом конфиге, скрипт удаляет (несовпадение даёт нулевой RX — см. «Диагностика»).
@@ -305,7 +355,7 @@ sleep 15 && awg show         # хендшейк восстановился
 
 RU-список покрывает только российские подсети — всё остальное идёт в туннель, и некоторые хостинги (например, белорусские hoster.by) не отвечают на IP выхода VPN: сайт открывается с мобильного интернета и не открывается в сети роутера (таймаут). Пример: pcbridge.by → 87.232.64.19, Минск, Beltelecom/Hosterby.
 
-С v8 скрипт поддерживает файл исключений `/etc/extra-cidr.txt`: его CIDR попадают в тот же nft-набор `ru_v4` и идут напрямую через WAN. Обновление RU-списка (ru-update.sh) исключения не трогает — их не придётся вписывать заново. Готовый белорусский список — 104 префикса (ScaniteX + ipdeny, слито без пересечений; 87.232.64.19 покрывается 87.232.64.0/21).
+С v8 скрипт поддерживает файл исключений `/etc/extra-cidr.txt`: его CIDR попадают в тот же nft-набор `ru_v4` и идут напрямую через WAN. Обновление RU-списка (ru-update.sh) исключения не трогает — их не придётся вписывать заново. Готовый список — 107 префиксов: 104 белорусских (ScaniteX + ipdeny, слито без пересечений; 87.232.64.19 покрывается 87.232.64.0/21) и 3 подсети YouTube upload direct (`142.250.147.0/24`, `142.251.127.0/24`, `172.217.112.0/21` — только загрузка видео; просмотр остаётся в туннеле).
 
 Установка: файлы уже на роутере (install.ps1, шаг 2.5). На роутере:
 
@@ -375,16 +425,18 @@ sh /root/scripts/transmission-setup.sh config
 
 Веб-интерфейс: `http://192.168.0.1:9091` — туда добавляются `.torrent`-файлы и magnet-ссылки. Для Rutracker нужен аккаунт (регистрация), сами `.torrent`-файлы скачиваются в браузере.
 
-### 7.4. Напрямую, мимо VPN (встроено в ru-direct.sh v9)
+### 7.4. Напрямую, мимо VPN (встроено в ru-direct.sh v10)
 
-Демон на OpenWrt работает от пользователя `transmission`. Скрипт ru-direct.sh **v9** при apply находит uid этого пользователя и создаёт отдельную nft-таблицу `torrentdirect`: весь трафик демона получает метку `0x2000`, а правило `ip rule` с приоритетом 50 направляет её в таблицу 260 → WAN напрямую. Итог: трекер, DHT и все пиры — включая зарубежных — идут напрямую, туннель не используется.
+Демон на OpenWrt работает от пользователя `transmission`. Скрипт ru-direct.sh **v10** при apply находит uid этого пользователя и создаёт отдельную nft-таблицу `torrentdirect`: весь трафик демона получает метку `0x2000`, а правило `ip rule` с приоритетом 50 направляет её в таблицу 260 → WAN напрямую. Итог: трекер, DHT и все пиры — включая зарубежных — идут напрямую, туннель не используется.
 
-После apply v9 в таблице rudirect прежних «skuid»-правил больше не будет — они переехали в отдельную таблицу `torrentdirect`. Если до этого правила 0x2000 добавлялись вручную (16.12) — apply их заменит; проверьте, не осталось ли таблицы-дубля: `nft list tables`.
+После apply v10 в таблице rudirect прежних «skuid»-правил больше не будет — они переехали в отдельную таблицу `torrentdirect`. Если до этого правила 0x2000 добавлялись вручную (16.12) — apply их заменит; проверьте, не осталось ли таблицы-дубля: `nft list tables`.
 
 ```bash
 /etc/ru-direct.sh apply
 /etc/ru-direct.sh check
 ```
+
+В таблице 260 кроме `default via <шлюз> dev eth1` скрипт держит локальные маршруты: `192.168.0.0/24 dev br-lan` и `100.64.0.0/10 dev tailscale0` (если Tailscale поднят). Без них ответы демона клиентам LAN/Tailscale тоже получают метку 0x2000 и уходят в WAN — веб-морда `:9091` из LAN не открывается (таймаут соединения), хотя демон слушает порт. Проверка: `ip route show table 260` и `ip route get 192.168.0.231 mark 8192` (ожидание `dev br-lan`).
 
 Ожидаемый результат:
 
@@ -397,7 +449,7 @@ nft list chain inet torrentdirect out
 
 Как быстро определить, куда идёт качание — два замера с интервалом 30–60 секунд во время активной загрузки:
 
-1. `awg show awg` — смотрите строку `transfer`, повторите через минуту. Если RX вырос на сотни МБ — качание идёт ЧЕРЕЗ туннель (v9 не применён или демон работает от root). Если RX стоит на месте — путь прямой.
+1. `awg show awg` — смотрите строку `transfer`, повторите через минуту. Если RX вырос на сотни МБ — качание идёт ЧЕРЕЗ туннель (v10 не применён или демон работает от root). Если RX стоит на месте — путь прямой.
 2. `nft list chain inet torrentdirect out` — счётчики (bytes/packets) заметно растут между замерами: рост = помеченный (прямой) трафик демона.
 3. Точечно для конкретного пира: `ip route get <IP_пира> mark 8192` (0x2000) — ожидание `via 192.168.1.1 dev eth1`. Без `mark` ответ покажет awg — это норма, метка ставится только трафику демона (для RU-проверок метка остаётся 65536 = 0x10000).
 
@@ -787,14 +839,17 @@ echo '<?php phpinfo(); ?>' > /mnt/sda1/www/index.php
 - **fw4 отказывается рестартовать («The rendered ruleset contains errors»)** — в `/etc/nftables.d/` не место чужим таблицам; в исправленной версии скрипта таблица живёт в `/etc/ru-direct.nft`. Старый битый файл из nftables.d скрипт удаляет сам при apply.
 - **«ОШИБКА: WAN не поднят/не найден» при apply** — netifd занял default в main своим awg-маршрутом. Скрипт v6 делает fallback: шлюз и интерфейс берутся из `ifstatus wan` (поля `nexthop` и `l3_device` — поля `gateway` там нет!). Либо настройте fail-open (метрика 10 выше) — тогда non-VPN default всегда виден.
 - **RU-трафик уходит в туннель** — таблица 100 содержит `dev awg` (наследие ранней версии скрипта): `ip route replace default via <шлюз> dev eth1 table 100`, затем `apply` свежим скриптом.
+- **В `awg show awg` два пира: один с `allowed ips: (none)` и `0 B received`, второй рабочий** — повторный импорт конфига в LuCI добавил секцию пира, а не заменил её. Запустите `sh /root/scripts/awg-mgr.sh single`: свежий скрипт оставит пир с живым хендшейком (старый вариант оставлял первый попавшийся и мог убить рабочий туннель).
+- **После `apply-conf` туннель не поднялся, а в `uci show network.awg` параметры обфускации не изменились** — опции записаны без префикса `awg_` (или наоборот): пакет 25.12.6 читает `awg_jc`/`awg_s3`/`awg_i1`… Проверьте `uci show network.awg | grep -E 'jc|s1|h1'`; `awg-mgr.sh apply-conf` v1.1 определяет префикс по `/lib/netifd/proto/amneziawg.sh` автоматически.
 - **Интерфейсы AWG поднялись, а в `ip rule` нет правила туннеля** — не включена галочка **Route Allowed IPs** у пира: `uci set network.@amneziawg_awg[0].route_allowed_ips='1'`, commit, `ifdown awg && ifup awg`.
 - **`ifdown awg` и сразу `ip route get` показывает старый путь** — ifdown асинхронен, делайте `sleep 5` перед проверкой.
 - **Нужен быстрый fail-open без ifdown** — удалите default туннеля: `ip route del default dev awg`; проверьте `ip route get 140.82.121.4` (ожидаю `via 192.168.1.1 dev eth1`). Восстановление: `ifup awg` — маршрут вернётся, но при мёртвом туннеле он снова станет чёрной дырой: перед этим проверьте свежий хендшейк в `awg show awg`.
 - **Хендшейка нет, RX ≈ 0, TX растёт** — параметры обфускации (Jc/Jmin/Jmax/S1/S2/H1–H4) не совпадают с серверными.
 - **curl: not found** — его нет в базе: `apk add curl`.
 - **«Transmission not enabled» в логе при работающем демоне** — в `/etc/config/transmission` есть лишняя пустая секция (обычно после повторного `uci add`): init-скрипт обрабатывает все секции по очереди и ругается на пустые. Должна быть ровно одна секция: проверьте `uci show transmission`, дубликат удалите (`uci delete transmission.<id>`, затем `uci commit transmission`).
-- **Демон работает от root, а не от transmission** (в `ps w` колонка владельца — root) — в секции не заполнены user/group; скрипт v9 не найдёт uid и предупредит, а качание пойдёт через VPN. Проверка: `uci show transmission | grep -E "user|group"`.
+- **Демон работает от root, а не от transmission** (в `ps w` колонка владельца — root) — в секции не заполнены user/group; скрипт не найдёт uid и предупредит, а качание пойдёт через VPN. Проверка: `uci show transmission | grep -E "user|group"`.
 - **«Error: Unable to save resume file: No such file or directory» в веб-морде, торренты на 0%** — в config_dir нет подкаталогов `resume`/`torrents`/`blocklists` (init-скрипт создаёт их только если сам создаёт config_dir) либо носитель отмонтировался. Проверьте `df -h /mnt/sda1`, создайте каталоги (`mkdir -p /mnt/sda1/torrents/transmission/resume /mnt/sda1/torrents/transmission/torrents /mnt/sda1/torrents/transmission/blocklists`), затем `chown -R transmission:transmission /mnt/sda1/torrents`, `/etc/init.d/transmission restart` и снова Start в веб-морде.
+- **Веб-морда Transmission (`http://192.168.0.1:9091/transmission/web/`) не открывается, соединение висит до таймаута** — демон работает и слушает 9091 (`netstat -tlnp | grep 9091`), файрвол пропускает (`tcp dport 9091 accept`), но ответы демона LAN-клиентам не доходят: метка торрентов 0x2000 уводит их в таблицу 260, где был только `default via <шлюз> dev eth1`, и ответ уходил в WAN. Лечение: обновлённый `ru-direct.sh` (v10) добавляет в таблицу 260 `192.168.0.0/24 dev br-lan` и `100.64.0.0/10 dev tailscale0`; применить `/etc/ru-direct.sh apply`. Проверка: `ip route get <IP_ПК> mark 8192` должен показать `dev br-lan`, затем `curl -I http://192.168.0.1:9091/transmission/web/` → HTTP 200. Заодно убрать старую ручную таблицу-дубль, если осталась: `nft delete table inet torrent`.
 - **Скорость низкая, хотя путь прямой** — счётчики таблицы `torrentdirect` учитывают только исходящий трафик демона (ACK, запросы, отдача): при скачивании 4 ГБ там будет лишь ~300 МБ — это норма, а не «потеря». Скорость качания диктует сворм: Inspector → Peers (сколько сидов и с какими каналами). Контрольный тест — заведомо популярная раздача с большим числом сидов.
 - **Сворм большой (сотни/тысячи сидов), а скорость всё равно средняя** — это норма: суммарный аплинк сидов делится между всеми личерами. Роутерный рычаг — больше одновременных подключений: `uci set transmission.@transmission[0].peer_limit_per_torrent='150'`, `uci set transmission.@transmission[0].peer_limit_global='500'`, `uci commit transmission`, `/etc/init.d/transmission restart`. Дополнительный контроль — та же раздача в клиенте на ПК: если и там столько же, скорость даёт сворм, а не схема.
 - **DLNA-сервер не виден на ТВ** — демон не запущен (enabled='1' в `/etc/config/minidlna`, затем `/etc/init.d/minidlna restart`) или ТВ подключён к гостевой сети. Проверка: `netstat -lnp | grep 8200`, `logread | grep minidlna`.

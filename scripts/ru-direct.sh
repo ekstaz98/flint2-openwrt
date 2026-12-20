@@ -120,6 +120,18 @@ EOF
     return 0
 }
 
+# Локальные сети в таблицу торрентов: без них ответы демона клиентам LAN/Tailscale
+# получают метку 0x2000, ищутся в таблице 260, где есть только default → WAN,
+# и уходят не туда: веб-морда :9091 из LAN не открывается (таймаут).
+add_ttbl_local() {
+    for NET in $(ip -4 route show dev br-lan scope link 2>/dev/null | awk '{print $1}'); do
+        ip route replace "$NET" dev br-lan table $TTBL 2>/dev/null
+    done
+    if ip link show tailscale0 >/dev/null 2>&1; then
+        ip route replace 100.64.0.0/10 dev tailscale0 table $TTBL 2>/dev/null
+    fi
+}
+
 do_rules() {
     get_wan || { echo "ОШИБКА: WAN не найден (default вне VPN отсутствует, ifstatus wan пуст)"; return 1; }
     if [ -n "$GW" ]; then
@@ -135,6 +147,7 @@ do_rules() {
         ip rule del fwmark $TMARK table $TTBL 2>/dev/null
         ip rule add fwmark $TMARK table $TTBL priority $TPRIO
         ip route replace default via "$GW" dev "$DEV" table $TTBL 2>/dev/null
+        add_ttbl_local
         echo "Торренты напрямую: uid $TUID -> fwmark 0x2000 -> таблица $TTBL (prio $TPRIO) -> WAN"
     fi
     cat > /etc/hotplug.d/iface/99-ru-direct <<'HOTPLUG'
@@ -176,6 +189,7 @@ case "$1" in
             ip rule del fwmark $TMARK table $TTBL 2>/dev/null
             ip rule add fwmark $TMARK table $TTBL priority $TPRIO
             ip route replace default via "$GW" dev "$DEV" table $TTBL 2>/dev/null
+            add_ttbl_local
         fi
     }
     ;;

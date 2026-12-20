@@ -1,6 +1,13 @@
 #!/bin/sh
 # ============================================================
 # awg-mgr.sh — управление туннелем AmneziaWG (Flint 2, OpenWrt 25.12.6)
+# v1.1, 20.12.2026: single оставляет ЖИВОЙ пир (по хендшейку в awg show),
+#   а не первый попавшийся (при двух импортах рабочих конфигов живым может
+#   быть второй); apply-conf пишет опции обфускации с фактическим префиксом
+#   пакета (awg_jc... в luci-proto-amneziawg 25.12.6) и поддерживает поля
+#   AmneziaWG 2.x (S3/S4, I1-I5, HeaderProtectionKey, ContentPaddingAddition,
+#   RekeyAfterTime, RekeyTimeout, RejectAfterTime, KeepaliveTimeout,
+#   MaxHandshakeAttempts, RandomTrailers, DisableCookies).
 # v1.0, 16.12.2026. Каноническое место: /root/scripts/awg-mgr.sh
 #
 # Команды:
@@ -36,19 +43,40 @@ peer_count() {
 
 # --- single: ровно один пир + route_allowed_ips + allowed_ips 0.0.0.0/0 ------
 cleanup_peers() {
-    local PT n i cur
+    local PT n i cur keep l pk
     PT=$(peer_type)
     n=$(peer_count)
+    if [ "$n" -eq 0 ]; then
+        die "секций пира нет — импортируйте конфиг в LuCI (шаг 5.2) или запустите: awg-mgr.sh apply-conf <файл>"
+    fi
     if [ "$n" -gt 1 ]; then
-        echo "== Найдено пиров: $n. Лишние удаляются (остаётся первый)."
+        # Какой пир оставить: с живым хендшейком (awg show); если живых нет —
+        # последний добавленный (свежий импорт LuCI). Первый попавшийся не
+        # годится: при двух импортах рабочих конфигов живым может быть второй.
+        keep=$((n-1))
+        if command -v awg >/dev/null 2>&1; then
+            LIVE=$(awg show awg 2>/dev/null | awk '
+                /^peer:/ {pk=$2}
+                /latest handshake:/ {print pk; pk=""}
+            ')
+            if [ -n "$LIVE" ]; then
+                i=0
+                while [ "$i" -lt "$n" ]; do
+                    pk=$(uci -q get "network.@$PT[$i].public_key")
+                    for l in $LIVE; do
+                        [ -n "$pk" ] && [ "$pk" = "$l" ] && keep=$i
+                    done
+                    i=$((i+1))
+                done
+            fi
+        fi
+        echo "== Найдено пиров: $n. Остаётся пир #$((keep+1)) (живой хендшейк или последний добавленный)."
         i=$((n-1))
-        while [ "$i" -ge 1 ]; do
-            uci delete "network.@$PT[$i]"
+        while [ "$i" -ge 0 ]; do
+            [ "$i" != "$keep" ] && uci delete "network.@$PT[$i]"
             i=$((i-1))
         done
         uci commit network
-    elif [ "$n" -eq 0 ]; then
-        die "секций пира нет — импортируйте конфиг в LuCI (шаг 5.2) или запустите: awg-mgr.sh apply-conf <файл>"
     fi
     uci set "network.@$PT[0].route_allowed_ips=1"
     # восстановить AllowedIPs=0.0.0.0/0, если список опустел
@@ -91,8 +119,9 @@ cmd_apply_conf() {
     [ "$(uci -q get network.awg.proto)" = "amneziawg" ] || die "интерфейс awg не настроен (шаги 4–5 инструкции)"
 
     local PT PK ADDR EP PUB PSK KEEP ALLOWED=""
-    local JC JMIN JMAX S1 S2 H1 H2 H3 H4
-    local tmp; tmp=$(mktemp /tmp/awgmgr.XXXXXX)
+    local JC JMIN JMAX S1 S2 S3 S4 H1 H2 H3 H4
+    local I1 I2 I3 I4 I5 HPK CPA RAT RT RJAT KT MHA RTRAIL DCOOK
+    local OPFX tmp; tmp=$(mktemp /tmp/awgmgr.XXXXXX)
     parse_conf "$f" > "$tmp"
 
     while IFS='|' read -r sec k v; do
@@ -108,6 +137,22 @@ cmd_apply_conf() {
             "I h2")   H2="$v" ;;
             "I h3")   H3="$v" ;;
             "I h4")   H4="$v" ;;
+            "I s3")   S3="$v" ;;
+            "I s4")   S4="$v" ;;
+            "I i1")   I1="$v" ;;
+            "I i2")   I2="$v" ;;
+            "I i3")   I3="$v" ;;
+            "I i4")   I4="$v" ;;
+            "I i5")   I5="$v" ;;
+            "I headerprotectionkey")    HPK="$v" ;;
+            "I contentpaddingaddition") CPA="$v" ;;
+            "I rekeyaftertime")         RAT="$v" ;;
+            "I rekeytimeout")           RT="$v" ;;
+            "I rejectaftertime")        RJAT="$v" ;;
+            "I keepalivetimeout")       KT="$v" ;;
+            "I maxhandshakeattempts")   MHA="$v" ;;
+            "I randomtrailers")         RTRAIL="$v" ;;
+            "I disablecookies")         DCOOK="$v" ;;
             "I dns")  : ;;  # DNS из конфига игнорируем — на шлюзе решает dnsmasq/AdGuard
             "P publickey")          PUB="$v" ;;
             "P presharedkey")       PSK="$v" ;;
@@ -136,17 +181,41 @@ cmd_apply_conf() {
     local P="network.@$(peer_type)[0]"
 
     uci set network.awg.private_key="$PK"
-    uci set network.awg.addresses="$ADDR"
+    # Address может содержать несколько адресов через запятую — в UCI это список
+    uci -q delete network.awg.addresses
+    local oldIFS="$IFS"; IFS=', '
+    for a in $ADDR; do
+        [ -n "$a" ] && uci add_list network.awg.addresses="$a"
+    done
+    IFS="$oldIFS"
+    # luci-proto-amneziawg 25.12.6 читает опции с префиксом awg_ (awg_jc, awg_s3...);
+    # старые сборки — без префикса. Определяем по файлу протокола.
+    OPFX=""
+    grep -q 'proto_config_add_string "awg_jc"' /lib/netifd/proto/amneziawg.sh 2>/dev/null && OPFX="awg_"
+    set_obfs() { # $1 — имя без префикса, $2 — значение (пусто = удалить опцию)
+        if [ -n "$2" ]; then uci set "network.awg.${OPFX}$1=$2"
+        else uci -q delete "network.awg.${OPFX}$1"; fi
+    }
+    set_obfs jc "$JC";     set_obfs jmin "$JMIN"; set_obfs jmax "$JMAX"
+    set_obfs s1 "$S1";     set_obfs s2 "$S2";     set_obfs s3 "$S3"
+    set_obfs s4 "$S4"
+    set_obfs h1 "$H1";     set_obfs h2 "$H2";     set_obfs h3 "$H3"
+    set_obfs h4 "$H4"
+    set_obfs i1 "$I1";     set_obfs i2 "$I2";     set_obfs i3 "$I3"
+    set_obfs i4 "$I4";     set_obfs i5 "$I5"
+    set_obfs header_protection_key "$HPK"
+    set_obfs content_padding_addition "$CPA"
+    set_obfs rekey_after_time "$RAT"
+    set_obfs rekey_timeout "$RT"
+    set_obfs reject_after_time "$RJAT"
+    set_obfs keepalive_timeout "$KT"
+    set_obfs max_handshake_attempts "$MHA"
+    set_obfs random_trailers "$RTRAIL"
+    set_obfs disable_cookies "$DCOOK"
     if [ -n "$JC" ]; then
-        uci set network.awg.jc="$JC";  uci set network.awg.jmin="$JMIN"
-        uci set network.awg.jmax="$JMAX"; uci set network.awg.s1="$S1"
-        uci set network.awg.s2="$S2";  uci set network.awg.h1="$H1"
-        uci set network.awg.h2="$H2";  uci set network.awg.h3="$H3"
-        uci set network.awg.h4="$H4"
+        echo "   Обфускация записана (префикс опций: '${OPFX}')"
     else
-        # конфиг без обфускации: старые параметры удалить, иначе нулевой RX
-        for o in jc jmin jmax s1 s2 h1 h2 h3 h4; do uci -q delete "network.awg.$o"; done
-        echo "   Обфускации в конфиге нет — прежние параметры Jc/S/H удалены"
+        echo "   Обфускации в конфиге нет — прежние параметры Jc/S/H/I удалены"
     fi
 
     uci set "$P.public_key=$PUB"
