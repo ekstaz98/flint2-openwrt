@@ -43,7 +43,7 @@
 - Исправление: `dns-aguard.sh on` сразу выставляет DHCP-опцию 6 (как и обещала инструкция) — клиенты не остаются без DNS до завершения мастера AdGuard Home.
 - Исправление: `awg-mgr.sh` — `single` оставляет пир с живым хендшейком (а не первый: при двух импортах рабочих конфигов живым может быть второй); `apply-conf` пишет опции обфускации с фактическим префиксом `awg_` (luci-proto-amneziawg 25.12.6) и поддерживает поля AmneziaWG 2.x (S3/S4, I1–I5, HeaderProtectionKey, ContentPaddingAddition, RekeyAfterTime, RekeyTimeout, RejectAfterTime, KeepaliveTimeout, MaxHandshakeAttempts, RandomTrailers, DisableCookies), несколько Address через запятую — UCI-списком.
 - Улучшения: `minidlna-setup.sh` идемпотентен и включает inotify; `transmission-setup.sh` обновляет rpc-whitelist под сеть 192.168.0.*; `install.sh` делает `apk update` один раз за вызов; `status.sh` показывает таблицу маршрутов 260 и корректно обрабатывает init-скрипты без команды status (php8-fpm).
-- `data/extra-cidr.txt` синхронизирован с роутером: 107 префиксов, добавлена секция YouTube upload direct (17.12.2026).
+- `data/extra-cidr.txt` синхронизирован с роутером: 108 префиксов — Беларусь (104), YouTube upload direct (17.12.2026) и `/32` API-шлюза модели `api.modeler.market` (111.88.227.182, 20.12.2026) — запросы Hermes Agent к DeepSeek идут напрямую без VPN (~0.1 с против ~3.7 с через туннель).
 - Инструкция v8.2: обновлены контрольные суммы, шаг 7.4 и диагностика по `:9091`, таблица UCI-полей AWG (`awg_*`, поля AWG 2.x), примечание про wget/curl. Тексты анонсов для 4PDA (исходные посты и новый уточняющий) — в `docs/4pda/`.
 
 ## Изменения набора v4 (инструкция v8.1)
