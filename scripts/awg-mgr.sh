@@ -191,10 +191,14 @@ cmd_apply_conf() {
     # luci-proto-amneziawg 25.12.6 читает опции с префиксом awg_ (awg_jc, awg_s3...);
     # старые сборки — без префикса. Определяем по файлу протокола.
     OPFX=""
-    grep -q 'proto_config_add_string "awg_jc"' /lib/netifd/proto/amneziawg.sh 2>/dev/null && OPFX="awg_"
+    # в 25.12.6 это proto_config_add_int "awg_jc" (не string) — ищем по имени опции
+    grep -q 'awg_jc' /lib/netifd/proto/amneziawg.sh 2>/dev/null && OPFX="awg_"
     set_obfs() { # $1 — имя без префикса, $2 — значение (пусто = удалить опцию)
         if [ -n "$2" ]; then uci set "network.awg.${OPFX}$1=$2"
         else uci -q delete "network.awg.${OPFX}$1"; fi
+        # заодно убрать вариант с другим префиксом (наследство старой или ошибочной записи)
+        if [ -n "$OPFX" ]; then uci -q delete "network.awg.$1"
+        else uci -q delete "network.awg.awg_$1"; fi
     }
     set_obfs jc "$JC";     set_obfs jmin "$JMIN"; set_obfs jmax "$JMAX"
     set_obfs s1 "$S1";     set_obfs s2 "$S2";     set_obfs s3 "$S3"

@@ -8,7 +8,7 @@
 
 - **docs/flint2-openwrt-setup.md** — пошаговая инструкция (v8.2). Все шаги, где это возможно, выполняются готовыми скриптами из `scripts/`; вручную остаются только GUI-этапы: прошивка, мастера LuCI/AdGuard Home, админка Tailscale, проброс портов на терминале провайдера.
 - **scripts/** — 18 скриптов автоматизации (busybox ash, без массивов и `[[ ]]`):
-  - `awg-mgr.sh` (v1.1) — управление туннелем AmneziaWG: check / single / apply-conf / on / off / restart / fail-open; парсер .conf с заменой endpoint, PrivateKey не печатается; `single` оставляет пир с живым хендшейком, `apply-conf` пишет опции обфускации с префиксом `awg_` (пакет 25.12.6) и поддерживает поля AmneziaWG 2.x;
+  - `awg-mgr.sh` (v1.1) — управление туннелем AmneziaWG: check / single / apply-conf / on / off / restart / fail-open; парсер .conf с заменой endpoint, PrivateKey не печатается; `single` оставляет пир с живым хендшейком, `apply-conf` пишет опции обфускации с фактическим префиксом `awg_` (пакет 25.12.6; детект по `proto_config_add_int "awg_jc"`) и поддерживает поля AmneziaWG 2.x;
   - `ru-direct.sh` (v10) — правила RU-direct: nft-набор RU-подсетей, fail-open, отдельная таблица `torrentdirect` — трафик Transmission идёт напрямую, мимо туннеля, а локальные сети LAN/Tailscale остаются в таблице 260 (иначе веб-морда :9091 не открывалась);
   - `dns-aguard.sh` — перенос DNS на AdGuard Home (порт 53, DHCP-опция 6, прямой маршрут для DoH-апстрима), одинаковые on/off/check;
   - `dns-survival.sh` — живучий DNS на dnsmasq без зависимости от туннеля;

@@ -20,7 +20,7 @@
 
 | Скрипт | Что делает |
 |---|---|
-| `awg-mgr.sh` | Туннель AWG: ровно один пир (single — остаётся пир с живым хендшейком, иначе последний добавленный), apply-conf FILE (полный импорт .conf через SSH; опции обфускации пишутся с фактическим префиксом `awg_` или без него, поддержка полей AWG 2.x), on/off/restart, fail-open, check (SHA-256 `73429e256f7d7f4d4192fb9b13a951488918757253876d6870c2cfef07a701aa`) |
+| `awg-mgr.sh` | Туннель AWG: ровно один пир (single — остаётся пир с живым хендшейком, иначе последний добавленный), apply-conf FILE (полный импорт .conf через SSH; опции обфускации пишутся с фактическим префиксом `awg_` или без него, поддержка полей AWG 2.x), on/off/restart, fail-open, check (SHA-256 `594bc9e11618855817024c1bf8761d628e1c7e846cfdc8ef0436f407b445e591`) |
 | `dns-aguard.sh` | AdGuard Home: on (порт 53 → 0 + dhcp_option 6), dhcp-option, direct-route 9.9.9.9 (DoH-канал мимо туннеля), off, check (`8e385d9fe22957c68dc37eef0f6aa97f7c1929834ab7249892100d787c74abc0`) |
 | `dns-survival.sh` | Живучий DNS без AGH: noresolv, апстрим 192.168.1.1 (`36144b998ed5c913e6d549b38fb18f14b91944808851e06cfe5f3b540d6c5cd9`) |
 | `setup-lan.sh` | LAN → 192.168.0.1/24 (адрес аргументом) + WAN-метрика 10 для fail-open (`65b00e9516703315c9ddaf2cd34a288b569be5756e65897ce2bb421b041d31f9`) |
