@@ -44,7 +44,7 @@ plan локально генерирует проект UCI для чистог�
 
 ## nginx, Tailscale и Samba
 
-[Сборка и настройка сервисов](docs/SERVICES.md). Команды ./flintctl services init и ./flintctl services build работают локально. Сайт использует порт 8080. Удалённый доступ и диск выключены до задания реальных адресов и UUID в private/services.json.
+[Сборка и настройка сервисов](docs/SERVICES.md). Первичная установка nginx, vnStat и Tailscale по SSH выполняется командой `./flintctl services install`. Для привязки нового узла выполните `./flintctl services login`. Команды ./flintctl services init и ./flintctl services build работают локально. Сайт использует порт 8080. Удалённый доступ и диск выключены до задания реальных адресов и UUID в private/services.json.
 
 ## Статистика vnStat 2
 

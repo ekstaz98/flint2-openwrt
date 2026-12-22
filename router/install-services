@@ -1,0 +1,88 @@
+# Run through flintctl services install on a stock Flint 2.
+set -eu
+fail(){ echo "$*" >&2; exit 1; }
+[ "$(ubus call system board | jsonfilter -e '@.release.version')" = 25.12.7 ] || fail 'Unexpected release'
+[ "$(uci get network.lan.ipaddr | cut -d/ -f1)" = "$lan" ] || fail 'Unexpected LAN'
+[ -z "$(uci changes)" ] || fail 'Pending UCI changes'
+[ -c /dev/net/tun ] || fail 'Install kmod-tun first'
+command -v curl >/dev/null
+base=/etc/flint
+state=$base/.services-install
+pre=/usr/share/nftables.d/chain-pre
+input=$pre/input/10-flint-services.nft
+forward=$pre/forward/05-flint-tail.nft
+web=/etc/init.d/flint-services
+lock=/tmp/flint-services.lock
+mkdir "$lock" || fail 'Installation already in progress'
+stage=$(mktemp -d /tmp/services.XXXXXX) || { rmdir "$lock"; exit 1; }
+trap 'rm -rf "$stage"; rmdir "$lock"' EXIT
+tar -xf - -C "$stage"
+[ -z "$(cat "$stage/tail.ip")$(cat "$stage/usb.uuid")" ] || fail 'Expected LAN-only profile'
+grep -Fq "listen $lan:8080;" "$stage/nginx.conf" || fail 'LAN mismatch'
+verify(){
+    curl -fsS --max-time 5 "http://$lan:8080/" | grep -q 'Flint 2'
+    /etc/init.d/vnstat running
+    /etc/init.d/tailscale running
+    "$base/flint-stats" status
+    for chain in input forward; do
+        nft list chain inet fw4 "$chain" | grep -Fq 'iifname "tailscale0" drop' || fail 'Missing tail guard'
+    done
+    tailscale version | head -1
+    tailscale status --json | jsonfilter -e '@.BackendState'
+    echo 'SERVICES_OK'
+}
+if [ -e "$state" ]; then
+    [ "$(cat "$state")" = ready ] || fail 'Incomplete install, inspect logs before retrying'
+    verify
+    exit
+fi
+for path in /etc/config/nginx /etc/config/tailscale /etc/config/vnstat /etc/vnstat.conf /etc/flint-history /www-flint "$web" "$input" "$forward" /etc/init.d/nginx /etc/init.d/tailscale /etc/init.d/vnstat; do
+    [ ! -e "$path" ] || fail "Existing installation: $path"
+done
+for file in nginx.conf service-run tail-start usb.uuid tail.ip flint-stats; do
+    [ ! -e "$base/$file" ] || fail "Existing $file"
+done
+if netstat -lnt | grep -q ':8080 '; then fail 'Port 8080 busy'; fi
+apk update
+mkdir -p "$base" "$pre/input" "$pre/forward"
+echo installing > "$state"
+cp "$stage/input.nft" "$input"
+cp "$stage/ts-forward.nft" "$forward"
+if ! fw4 check || ! /etc/init.d/firewall reload; then
+    rm -f "$input" "$forward" "$state"
+    /etc/init.d/firewall reload
+    fail 'Firewall setup failed'
+fi
+for chain in input forward; do
+    nft list chain inet fw4 "$chain" | grep -Fq 'iifname "tailscale0" drop' || fail 'Missing tail guard'
+done
+apk add nginx-ssl vnstat2 tailscale
+/etc/init.d/nginx stop || :
+/etc/init.d/nginx disable
+/etc/init.d/vnstat stop || :
+for file in nginx.conf service-run tail-start usb.uuid tail.ip flint-stats; do
+    cp "$stage/$file" "$base/"
+done
+chmod 755 "$base/service-run" "$base/tail-start" "$base/flint-stats"
+mkdir /www-flint
+chmod 755 /www-flint
+cp "$stage/index.html" /www-flint/
+chmod 644 /www-flint/index.html
+cp "$stage/flint-services" "$web"
+chmod 755 "$web"
+nginx -t -c "$base/nginx.conf"
+"$web" enable
+"$web" start
+# Preserve the new database if the package started vnstat on installation.
+old=$(vnstat --showconfig | awk '$1~/^;?DatabaseDir$/ {gsub(/"/,"",$2);print $2}')
+if [ -n "$old" ] && [ -s "$old/vnstat.db" ]; then
+    mkdir -m 700 /etc/flint-history
+    cp -p "$old"/vnstat.db* /etc/flint-history/
+    mv "$old/vnstat.db" "$old/vnstat.db.initial"
+fi
+"$base/flint-stats" setup
+/etc/init.d/tailscale enable
+/etc/init.d/tailscale start
+sleep 4
+verify
+echo ready > "$state"
