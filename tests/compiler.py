@@ -25,4 +25,6 @@ for name in ('sing-box','proxy','xray'):
         raise AssertionError(name)
     cfg=core(name,{'protocol':'vless'} if name=='xray' else {'type':'socks'})
     assert len(cfg['outbounds'])==1
+    assert cfg['inbounds'][0].get('stack')==(None if name=='xray' else 'gvisor')
+    assert 'stack' not in cfg['inbounds'][0].get('settings',{})
 print('PASS')

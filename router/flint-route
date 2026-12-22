@@ -31,6 +31,17 @@ prepare(){
     ip "$family" route replace default dev "$dev" metric 10 table "$table"
   done
 }
+# Some blocked paths pass small replies but freeze after 14-24 KB.
+# Two independent hosts: one of them may refuse a healthy exit address.
+bulk_ok(){
+  for url in 'https://speed.cloudflare.com/__down?bytes=131072' 'https://proof.ovh.net/files/1Mb.dat'; do
+    if size=$(curl -4fsS --noproxy '*' --interface "if!$dev" --max-time 20 -r 0-131071 -o /dev/null -w '%{size_download}' "$url"); then
+      case "$size" in ''|*[!0-9]*) continue;; esac
+      [ "$size" -lt 102400 ] || return 0
+    fi
+  done
+  return 1
+}
 switch_to(){
   group=$1
   profile=$2
@@ -43,6 +54,7 @@ switch_to(){
     prepare
     actual=$(curl -4fsS --noproxy '*' --interface "if!$dev" --max-time 10 https://api.ipify.org)
     [ "$actual" = "$expected" ] || die "unexpected exit address, selection unchanged"
+    bulk_ok || die "100 KB download failed, selection unchanged"
     action="counter meta mark set $mark"
   fi
   # Single netlink transaction. A failed update preserves the previous chain.

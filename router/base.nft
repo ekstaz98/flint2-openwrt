@@ -34,6 +34,15 @@ table inet flint {
     iifname { "br-lan", "br-vpn" } fib daddr type local return
     iifname { "br-lan", "br-vpn" } jump classify
   }
+  # MSS for fl-awg MTU 1380 (awg-run): IPv4 -40, IPv6 -60. Change them together.
+  # Fixed sizes: "rt mtu" ignores the mark and misses the SYN-ACK direction.
+  chain mss {
+    type filter hook forward priority -150; policy accept;
+    oifname "fl-awg" meta nfproto ipv4 tcp flags syn / syn,rst tcp option maxseg size set 1340
+    iifname "fl-awg" meta nfproto ipv4 tcp flags syn / syn,rst tcp option maxseg size set 1340
+    oifname "fl-awg" meta nfproto ipv6 tcp flags syn / syn,rst tcp option maxseg size set 1320
+    iifname "fl-awg" meta nfproto ipv6 tcp flags syn / syn,rst tcp option maxseg size set 1320
+  }
   chain guard {
     type filter hook forward priority -5; policy accept;
     iifname { "br-lan", "br-vpn" } jump enforce

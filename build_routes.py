@@ -49,7 +49,8 @@ def core(name, outbound):
     if outbound.get('type') not in ('vless','vmess','trojan','shadowsocks','socks','hysteria2','tuic') or 'detour' in outbound:
         raise ValueError('Unsupported sing-box outbound')
     addr = '198.18.0.1/30' if name=='sing-box' else '198.18.0.5/30'
-    inbound = dict(type='tun',interface_name=dev,address=[addr],auto_route=False,mtu=1380)
+    # The default stack re-enters TCP through the fw4 input chain, which rejects it.
+    inbound = dict(type='tun',interface_name=dev,address=[addr],auto_route=False,mtu=1380,stack='gvisor')
     return dict(inbounds=[inbound],outbounds=[dict(outbound,tag='exit')],route=dict(final='exit'))
 
 def build():

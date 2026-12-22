@@ -14,5 +14,6 @@ until awg show fl-awg >/dev/null 2>&1; do
 done
 awg setconf fl-awg amnezia.conf
 ip addr replace "$(cat amnezia.addr)" dev fl-awg
+# Keep in sync with chain mss in base.nft.
 ip link set dev fl-awg mtu 1380 up
 wait "$pid"

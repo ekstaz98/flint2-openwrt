@@ -9,7 +9,20 @@ cd /etc/flint
 export PATH="/tmp/bin:$PATH"
 cat > /tmp/bin/curl <<'MOCK'
 #!/bin/sh
-echo "${FAKE_IP:-192.0.2.10}"
+for url; do :; done
+echo "$url" >> /tmp/curl.log
+case " $* " in *" --noproxy * --interface if!fl-"*) ;; *) exit 2;; esac
+case "$url" in
+  https://api.ipify.org) echo "${FAKE_IP:-192.0.2.10}"; exit;;
+  https://speed.cloudflare.com/*) result=${FAKE_FIRST:-131072};;
+  https://proof.ovh.net/*) result=${FAKE_SECOND:-131072};;
+  *) exit 2;;
+esac
+case "$result" in
+  timeout) printf 16384; exit 28;;
+  refused) printf 0; exit 22;;
+  *) printf %s "$result";;
+esac
 MOCK
 chmod +x /tmp/bin/curl
 for n in amnezia sing-box proxy xray; do echo 192.0.2.10 > "private/$n.ip"; done
@@ -79,9 +92,30 @@ send 203.0.113.2
 send 2001:db8:1::2
 check 1 2 1 0 1
 if FAKE_IP=192.0.2.99 ./flint-route switch xray; then exit 1; fi
+# Failed downloads must leave both selections and their counters in place.
+chains(){ nft list chain inet flint vpn; nft list chain inet flint proxy; }
+chains > /tmp/before
+grep -q 'comment "sing-box"' /tmp/before
+grep -q 'comment "proxy"' /tmp/before
+for bad in '16384 16384' '102399 0' 'timeout timeout' 'refused timeout' 'timeout 16384' 'refused refused'; do
+  : > /tmp/curl.log
+  if FAKE_FIRST=${bad% *} FAKE_SECOND=${bad#* } ./flint-route switch xray 2>/tmp/err; then exit 1; fi
+  grep -q '100 KB download failed, selection unchanged' /tmp/err
+  test "$(wc -l < /tmp/curl.log)" -eq 3
+  if FAKE_FIRST=${bad% *} FAKE_SECOND=${bad#* } ./flint-route proxy on 2>/dev/null; then exit 1; fi
+  chains | cmp - /tmp/before
+done
 send 203.0.113.2
 check 1 3 1 0 1
-./flint-route switch xray
+# Either host is enough. The second one is asked only when the first fails.
+: > /tmp/curl.log
+FAKE_SECOND=refused ./flint-route switch sing-box
+test "$(wc -l < /tmp/curl.log)" -eq 2
+for first in 16384 refused timeout; do
+  ./flint-route switch sing-box
+  FAKE_FIRST=$first ./flint-route switch xray
+  nft list chain inet flint vpn | grep -q 'comment "xray"'
+done
 send 203.0.113.2
 ip link delete fl-xray
 send 203.0.113.2

@@ -17,6 +17,11 @@ for addr in 9.9.9.9 1.1.1.1; do
 done
 test "$(uci -q get "dhcp.@dnsmasq[0].noresolv")" = 1
 test -z "$(uci -q get "dhcp.@dnsmasq[0].server" || true)"
+# The dnsmasq jail sees only mounted files, so conf-file needs both entries.
+mounts=" $(uci -q get "dhcp.@dnsmasq[0].addnmount" || true) "
+for file in /etc/flint/flint.conf /etc/flint/upstream.conf; do
+  case "$mounts" in *" $file "*) ;; *) echo "addnmount missing: $file" >&2; exit 1;; esac
+done
 nslookup flint-block.test 127.0.0.1 | grep -Eq '^Address[^:]*:[[:space:]]*0\.0\.0\.0$'
 nslookup example.org 127.0.0.1
 echo 'Check resolved addresses and WAN devices above.'
