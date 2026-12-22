@@ -1,0 +1,1 @@
+# One domain (ASCII) or IP/CIDR per line. No URLs.

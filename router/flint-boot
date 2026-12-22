@@ -1,0 +1,23 @@
+#!/bin/sh /etc/rc.common
+START=18
+USE_PROCD=1
+start_service(){
+  /etc/flint/flint-route init || return 1
+  if [ -s /etc/flint/private/amnezia.conf ]; then
+    procd_open_instance amnezia
+    procd_set_param command /etc/flint/awg-run
+    procd_set_param respawn 3600 5 5
+    procd_close_instance
+  fi
+  for p in sing-box proxy xray; do
+    cfg="/etc/flint/private/$p.json"
+    [ -f "$cfg" ] || continue
+    procd_open_instance "$p"
+    case "$p" in
+      xray) procd_set_param command /usr/bin/xray run -c "$cfg";;
+      *) procd_set_param command /usr/bin/sing-box run -c "$cfg";;
+    esac
+    procd_set_param respawn 3600 5 5
+    procd_close_instance
+  done
+}

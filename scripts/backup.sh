@@ -1,18 +1,45 @@
 #!/bin/sh
-# ============================================================
-# backup.sh — шаг 9.2 инструкции: бэкап конфига на USB
-# v1.0, 16.12.2026. Каноническое место: /etc/backup.sh (вызывается по cron)
-#
-# В архив попадает /etc (настройки и список пакетов) — свежий архив на USB
-# = быстрая точка восстановления. Хранятся последние 4 копии.
-# Расписание ставит: cron-setup.sh (воскресенье 03:00).
-# ============================================================
-
-mkdir -p /mnt/sda1/backup || { echo "$(date) — ОШИБКА: /mnt/sda1 недоступен"; exit 1; }
-if sysupgrade -b /mnt/sda1/backup/flint2-$(date +%F).tar.gz; then
-    cd /mnt/sda1/backup && ls -t flint2-*.tar.gz 2>/dev/null | tail -n +5 | xargs -r rm -f
-    echo "$(date) — бэкап готов"
-else
-    echo "$(date) — ОШИБКА: sysupgrade -b не прошёл"
-    exit 1
-fi
+# Adapted from 9bced95. Local USB only, separate from the SMB share.
+set -eu
+umask 077
+cd /mnt/flint
+/etc/flint/usb-watch check
+[ ! -L .flint-backups ] || exit 1
+mkdir -p .flint-backups
+chmod 700 .flint-backups
+[ "$(stat -c %d .)" = "$(stat -c %d .flint-backups)" ] || exit 1
+cd .flint-backups
+mkdir .lock || exit 1
+tmp=$(mktemp -d ./.pending.XXXXXX) || { rmdir .lock; exit 1; }
+cleanup(){
+    if [ -d "$tmp" ]; then
+        rm -f "$tmp/config.tar.gz" "$tmp/SHA256SUMS"
+        rmdir "$tmp"
+    fi
+    rmdir .lock
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+stamp=$(date +flint-%Y%m%d-%H%M%S)
+[ ! -e "$stamp" ] || exit 1
+(
+    cd "$tmp"
+    sysupgrade -b - > config.tar.gz
+    gzip -t config.tar.gz
+    tar -tzf config.tar.gz | awk '{sub(/^\.\//,"");a[$0]=1} END{exit !(a["etc/config/network"] && a["etc/config/dhcp"] && a["etc/config/wireless"])}'
+    sha256sum config.tar.gz > SHA256SUMS
+    sha256sum -c SHA256SUMS
+)
+/etc/flint/usb-watch check
+mv "$tmp" "$stamp"
+# Only rotate our own complete timestamped pairs, newest four retained.
+n=0
+for d in $(printf '%s\n' flint-????????-?????? | grep -E '^flint-[0-9]{8}-[0-9]{6}$' | sort -r); do
+    [ ! -L "$d" ] && [ -f "$d/SHA256SUMS" ] && [ -f "$d/config.tar.gz" ] || continue
+    n=$((n+1))
+    if [ "$n" -gt 4 ]; then
+        rm -f "$d/config.tar.gz" "$d/SHA256SUMS"
+        rmdir "$d" || :
+    fi
+done
+echo "$stamp"

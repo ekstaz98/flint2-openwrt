@@ -1,0 +1,74 @@
+#!/bin/sh
+set -eu
+umask 077
+cd /etc/flint
+die(){ echo "$*" >&2; exit 1; }
+select_profile(){
+  case "$1" in
+    amnezia) dev=fl-awg; id=1;;
+    sing-box) dev=fl-sing; id=2;;
+    xray) dev=fl-xray; id=3;;
+    proxy) dev=fl-proxy; id=4;;
+    *) die "unknown profile";;
+  esac
+  mark=0xf10$id
+  table=$((4100+id))
+}
+# Each mark has its own lookup and a permanent unreachable fallback.
+prepare(){
+  ip link show dev "$dev" >/dev/null
+  for family in -4 -6; do
+    ip "$family" route replace unreachable default metric 32000 table "$table"
+    if ! ip "$family" rule show | grep -Eq "^$table:[[:space:]]+from all fwmark $mark lookup $table([[:space:]]|$)"; then
+      if ip "$family" rule show | grep -q "^$table:"; then die "rule priority busy"; fi
+      ip "$family" rule add pref "$table" fwmark "$mark" table "$table"
+    fi
+    priority=$((table+100))
+    if ! ip "$family" rule show | grep -Eq "^$priority:[[:space:]]+from all oif $dev lookup $table([[:space:]]|$)"; then
+      if ip "$family" rule show | grep -q "^$priority:"; then die "probe priority busy"; fi
+      ip "$family" rule add pref "$priority" oif "$dev" table "$table"
+    fi
+    ip "$family" route replace default dev "$dev" metric 10 table "$table"
+  done
+}
+switch_to(){
+  group=$1
+  profile=$2
+  if [ "$profile" = off ]; then
+    action='counter drop'
+  else
+    select_profile "$profile"
+    expected=$(cat "private/$profile.ip")
+    case "$expected" in ''|*[!0-9.]*) die "missing expected IPv4";; esac
+    prepare
+    actual=$(curl -4fsS --noproxy '*' --interface "if!$dev" --max-time 10 https://api.ipify.org)
+    [ "$actual" = "$expected" ] || die "unexpected exit address, selection unchanged"
+    action="counter meta mark set $mark"
+  fi
+  # Single netlink transaction. A failed update preserves the previous chain.
+  nft -f - <<END
+flush chain inet flint $group
+add rule inet flint $group $action comment "$profile"
+END
+}
+case "${1:-}" in
+  status) nft list chain inet flint vpn; nft list chain inet flint proxy; nft list chain inet flint enforce; exit;;
+esac
+mkdir /var/run/flint-route.lock || die "busy"
+trap 'rmdir /var/run/flint-route.lock' EXIT
+trap 'exit 1' INT TERM HUP
+case "${1:-}" in
+  init)
+    if ! nft list table inet flint >/dev/null 2>&1; then
+      test -s base.nft && test -s lists.nft || die "missing policy"
+      nft -f - <<END
+include "/etc/flint/base.nft"
+include "/etc/flint/lists.nft"
+END
+    else
+      nft -f lists.nft
+    fi;;
+  switch) case "${2:-}" in amnezia|sing-box|xray|off) switch_to vpn "$2";; *) die 'bad profile';; esac;;
+  proxy) case "${2:-}" in on) switch_to proxy proxy;; off) switch_to proxy off;; *) die 'bad proxy mode';; esac;;
+  *) die 'init | status | switch amnezia|sing-box|xray|off | proxy on|off';;
+esac

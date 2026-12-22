@@ -1,24 +1,20 @@
 #!/bin/sh
-# ============================================================
-# cron-setup.sh — шаг 9.3 инструкции: расписание обновлений и бэкапов
-# v1.0, 16.12.2026. Каноническое место: /root/scripts/cron-setup.sh
-#
-# RU-список — понедельник 04:30 (ru-update.sh), бэкап — воскресенье 03:00 (backup.sh).
-# Идемпотентно: повторный запуск не создаст дубликаты строк.
-# То же самое видно в LuCI: Система → Задачи по расписанию.
-# Требует: ru-update.sh и backup.sh уже в /etc (ставит tools/install.ps1).
-# ============================================================
-
+# Adapted from 9bced95. Never schedule firmware or route changes.
+set -eu
+umask 077
+line='0 3 * * 0 /etc/flint/backup.sh # flint-usb'
+case "${1:-show}" in
+  show) echo "$line"; exit;;
+  enable) test -x /etc/flint/backup.sh; /etc/flint/usb-watch check;;
+  disable) ;;
+  *) echo 'show|enable|disable' >&2; exit 2;;
+esac
 mkdir -p /etc/crontabs
-[ -f /etc/crontabs/root ] || touch /etc/crontabs/root
-
-add() {
-    grep -qF "$1" /etc/crontabs/root 2>/dev/null || echo "$1" >> /etc/crontabs/root
-}
-add "30 4 * * 1 /etc/ru-update.sh"
-add "0 3 * * 0 /etc/backup.sh"
-
+file=/etc/crontabs/root
+tmp=$(mktemp /etc/crontabs/.flint.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+if [ -f "$file" ]; then awk -v line="$line" '$0!=line' "$file" > "$tmp"; fi
+if [ "$1" = enable ]; then printf '%s\n' "$line" >> "$tmp"; fi
+mv "$tmp" "$file"
+if [ "$1" = enable ]; then /etc/init.d/cron enable; fi
 /etc/init.d/cron restart
-echo "== Текущий crontab:"
-cat /etc/crontabs/root
-echo "   Если строки не сработали — проверьте: logread | grep cron"

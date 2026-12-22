@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+cd /etc/flint
+case "$1" in
+  storage) exec ./usb-watch;;
+  web) cfg=nginx.conf;;
+  tail)
+    expected=$(cat tail.ip)
+    [ -n "$expected" ]
+    until ip -4 addr show dev tailscale0 2>/dev/null | grep -Fq "inet $expected/"; do sleep 5; done
+    cfg=nginx-tail.conf;;
+  *) exit 2;;
+esac
+nginx -t -c "/etc/flint/$cfg"
+exec nginx -c "/etc/flint/$cfg" -g 'daemon off;'

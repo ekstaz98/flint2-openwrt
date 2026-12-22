@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+# For first enrollment only. Existing custom preferences are not reset.
+case "${1:-}" in
+  up)
+    nft list chain inet fw4 input | grep -Fq 'iifname "tailscale0" drop'
+    nft list chain inet fw4 forward | grep -Fq 'iifname "tailscale0" drop'
+    /etc/init.d/tailscale enable
+    /etc/init.d/tailscale start
+    tailscale up --accept-dns=false --accept-routes=false --netfilter-mode=off --ssh=false --advertise-exit-node=false --advertise-routes=
+    tailscale ip -4;;
+  check) tailscale ip -4; tailscale status;;
+  down) tailscale down;;
+  *) echo 'tail-start up|check|down' >&2; exit 2;;
+esac

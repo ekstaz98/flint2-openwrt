@@ -1,0 +1,6 @@
+{
+  "usb_uuid": "",
+  "tailscale_ip": "",
+  "trusted_devices": [],
+  "allow_ssh": false
+}

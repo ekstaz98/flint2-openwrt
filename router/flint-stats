@@ -1,0 +1,63 @@
+#!/bin/sh
+# Adapted from scripts/vnstat-setup.sh at 9bced95. No package installation.
+set -eu
+umask 077
+die(){ echo "$*" >&2; exit 1; }
+wan(){
+    name=$(ubus call network.interface.wan status | jsonfilter -e '@.l3_device')
+    case "$name" in ''|*[!A-Za-z0-9_.-]*|-*|lo|fl-*|br-lan|br-vpn|tailscale0) die 'WAN unavailable or unexpected';; esac
+    [ -d "/sys/class/net/$name" ] || die 'WAN device missing'
+    printf '%s\n' "$name"
+}
+devices(){
+    wan || return 1
+    printf '%s\n' br-lan br-vpn fl-awg fl-sing fl-xray fl-proxy tailscale0
+}
+case "${1:-}" in
+  interfaces) devices; exit;;
+  json) exec vnstat --json;;
+  report) (wan) || echo -; exec vnstat --json;;
+  status)
+    vnstat --version
+    /etc/init.d/vnstat status
+    vnstat --showconfig | grep -E '^;?(DatabaseDir|SaveInterval)'
+    vnstat --dbiflist
+    exit;;
+  setup) ;;
+  *) die 'interfaces | setup | status | json | report';;
+esac
+[ -x /etc/init.d/vnstat ] || die 'Install vnstat2'
+vnstat --version | grep -Eq 'vnStat 2\.' || die 'Requires vnStat 2.x'
+targets=$(devices)
+[ -z "$(uci changes vnstat)" ] || die 'Uncommitted changes in vnstat'
+cfg=/etc/vnstat.conf
+dir=/etc/flint-history
+old=$(vnstat --showconfig | awk '$1~/^;?DatabaseDir$/ {gsub(/"/,"",$2);print $2}')
+[ -n "$old" ] || die 'Cannot determine current database directory'
+if [ "$old" != "$dir" ] && [ -s "$old/vnstat.db" ]; then
+    die 'Existing database: stop service and migrate history first (docs/TRAFFIC.md)'
+fi
+mkdir -p "$dir"
+[ ! -L "$dir" ] || die 'Unexpected storage link'
+if [ ! -e "$dir/original.conf" ]; then
+    cp -p "$cfg" "$dir/original.conf"
+    cp -p /etc/config/vnstat "$dir/original.uci"
+fi
+tmp=$(mktemp /etc/vnstat.conf.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+awk '!/^[[:space:]]*(DatabaseDir|SaveInterval|OfflineSaveInterval)[[:space:]]/' "$cfg" > "$tmp"
+printf 'DatabaseDir "%s"\nSaveInterval 60\nOfflineSaveInterval 60\n' "$dir" >> "$tmp"
+vnstat --config "$tmp" --showconfig | grep -Eq '^SaveInterval[[:space:]]+60$' || die 'Invalid configuration'
+if ! cmp -s "$tmp" "$cfg"; then mv "$tmp" "$cfg"; fi
+section='vnstat.@vnstat[0]'
+uci -q get "$section" >/dev/null || uci add vnstat vnstat >/dev/null
+for dev in $targets; do
+    current=$(uci -q get "$section.interface" || true)
+    case " $current " in
+      *" $dev "*) ;;
+      *) uci add_list "$section.interface=$dev";;
+    esac
+done
+uci commit vnstat
+/etc/init.d/vnstat enable
+/etc/init.d/vnstat restart

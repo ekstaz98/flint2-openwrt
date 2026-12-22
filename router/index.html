@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flint 2 · Домашний сервер</title>
+<style>body{background:#102628;color:#f5f4e8;font:18px/1.6 system-ui;margin:12vh 8vw}main{max-width:42rem}h1{font-size:clamp(2.3rem,6vw,4rem);line-height:1.1}small{letter-spacing:.14em;color:#88e0c1}code{color:#88e0c1;overflow-wrap:anywhere}</style>
+<main><small>FLINT 2 / HOME</small><h1>Домашний сервер</h1><p>Эту страницу отдаёт nginx. Для подключения к диску откройте Finder, нажмите ⌘K и введите адрес.</p><code id="share">smb://flint.home.arpa/Storage</code><p>Диск доступен после подключения USB и настройки учётной записи Samba.</p></main>
+<script>document.getElementById('share').textContent='smb://'+location.hostname+'/Storage'</script></html>

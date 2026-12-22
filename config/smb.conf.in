@@ -1,0 +1,27 @@
+[global]
+    server role = standalone server
+    security = user
+    workgroup = WORKGROUP
+    interfaces = @INTERFACES@
+    bind interfaces only = yes
+    smb ports = 445
+    disable netbios = yes
+    map to guest = Never
+    server min protocol = SMB3_00
+    server signing = mandatory
+    load printers = no
+    disable spoolss = yes
+    printcap name = /dev/null
+    logging = file
+    log file = /tmp/flint-smb.log
+    max log size = 256
+[Storage]
+    path = /mnt/flint/Storage
+    valid users = flintnas
+    guest ok = no
+    read only = no
+    create mask = 0600
+    directory mask = 0700
+    follow symlinks = no
+    wide links = no
+    smb encrypt = required

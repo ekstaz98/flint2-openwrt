@@ -1,0 +1,22 @@
+worker_processes 1;
+user nobody nogroup;
+pid /var/run/flint-nginx.pid;
+error_log stderr warn;
+events { worker_connections 256; }
+http {
+  access_log off;
+  server_tokens off;
+  client_body_temp_path /tmp/flint-nginx-body;
+  types { text/html html; text/css css; application/javascript js; image/png png; image/svg+xml svg; }
+  default_type application/octet-stream;
+  server {
+    @LISTEN@
+    root /www-flint;
+    index index.html;
+    autoindex off;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    location ~ /\. { deny all; }
+    location / { limit_except GET { deny all; } try_files $uri $uri/ =404; }
+  }
+}

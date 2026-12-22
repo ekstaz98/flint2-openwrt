@@ -1,0 +1,140 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+export LC_ALL=C
+cd "$(dirname "$0")"
+die(){ echo "$*" >&2; exit 1; }
+if [[ ${1:-} == init ]]; then
+  mkdir -p private
+  (set -C; cat config/home.example > private/home) || die 'Existing private/home preserved'
+  echo 'Edit private/home before use. Sample addresses are for testing only.'
+  exit 0
+fi
+[[ -f private/home ]] || die 'Run ./flintctl init and edit private/home first'
+# Parse plain data. Never execute config files.
+while IFS='=' read -r k v; do
+  case "$k" in
+    MODEL|RELEASE|ONT|LAN|START|END) printf -v "$k" '%s' "$v";;
+    *) die 'Unknown field';;
+  esac
+done <private/home
+ip(){
+  awk -v a="$1" 'BEGIN{if(split(a,b,"[.]")!=4)exit 1;for(i=1;i<=4;i++)if(b[i]!~/^(0|[1-9][0-9]?[0-9]?)$/||b[i]>255)exit 1;exit (b[4]<1||b[4]>254)}'
+}
+ip "$LAN" && ip "$ONT" || die 'Bad IPv4 address'
+[[ "$MODEL" == glinet,gl-mt6000 && "$RELEASE" == 25.12.7 ]] || die 'Unexpected target'
+[[ "${LAN%.*}" != "${ONT%.*}" ]] || die 'LAN overlaps ONT /24'
+[[ $START =~ ^[1-9][0-9]?[0-9]?$ && $END =~ ^[1-9][0-9]?[0-9]?$ ]] || die 'Bad DHCP range'
+(( START <= END && END < 255 && (${LAN##*.} < START || ${LAN##*.} > END) )) || die 'DHCP overlaps router or invalid'
+mode=${1:-help}
+host=${2:-$LAN}
+case "$mode" in routes|vpn|proxy|sites|dns|services|stats|maintenance) host=$LAN;; esac
+[[ "$host" == "$LAN" || "$host" == 192.168.1.1 ]] || die 'Unexpected target address'
+dir="$HOME/Library/Application Support/Flint2"
+remote(){
+  if cmp -s config/home.example private/home; then die "Set your own addresses in private/home before SSH"; fi
+  ssh -T -o ConnectTimeout=7 -o StrictHostKeyChecking=ask -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no "root@$host" "$@"
+}
+board='set -e; case "$(cat /tmp/sysinfo/board_name)" in glinet,gl-mt6000|gl-mt6000|GL-MT6000) ;; *) echo "Unexpected board" >&2; exit 1;; esac;'
+plan(){
+cat <<UCI
+set network.wan.proto='dhcp'
+set network.lan.proto='static'
+set network.lan.ipaddr='$LAN'
+set network.lan.netmask='255.255.255.0'
+set dhcp.lan.ignore='0'
+set dhcp.lan.start='$START'
+set dhcp.lan.limit='$((END-START+1))'
+UCI
+}
+verify(){
+  tar -tzf "$1" | awk '{sub(/^\.\//,"")} /^etc\/config\/network$/{n=1} /^etc\/config\/wireless$/{w=1} /^etc\/config\/dhcp$/{d=1} END{exit !(n&&w&&d)}' || die 'Invalid or incomplete backup'
+}
+case "$mode" in
+  maintenance)
+    case "${2:-}" in
+      build)
+        dest=$(mktemp -d private/maintenance.XXXXXX)
+        cp scripts/*.sh router/usb-watch "$dest/"
+        python3 -c 'from services import settings; print(settings()[0]["usb_uuid"].lower())' > "$dest/usb.uuid"
+        echo "$dest";;
+      updates) sh scripts/fw-update.sh "$RELEASE";;
+      *) die 'maintenance build|updates';;
+    esac;;
+  stats)
+    case "${2:-}" in
+      build)
+        mkdir -p private
+        dest=$(mktemp -d private/stats.XXXXXX)
+        cp router/flint-stats "$dest/"
+        echo "$dest";;
+      status) remote "$board" '/etc/flint/flint-stats status';;
+      setup) remote "$board" 'test ! -e /etc/glversion; grep -qx "DISTRIB_RELEASE=.25\.12\.7." /etc/openwrt_release; /etc/flint/flint-stats setup';;
+      show|hour|day|month|csv)
+        remote "$board" '/etc/flint/flint-stats report' | python3 traffic.py "$2" "${3:-}";;
+      *) die 'stats build|setup|status|show|hour|day|month|csv [interface]';;
+    esac;;
+  services)
+    case "${2:-}" in
+      init)
+        mkdir -p private
+        test ! -e private/services.json || die 'Already initialized'
+        cp config/services.json private/services.json;;
+      build) python3 -c 'from services import build_services; build_services()';;
+      *) die 'services init|build';;
+    esac;;
+  sites) shift; python3 sites.py "$@";;
+  dns)
+    case "${2:-}" in
+      init)
+        mkdir -p private
+        test ! -e private/adguard.hash || die 'Already initialized'
+        line=$(htpasswd -nB -C 12 admin)
+        [[ "$line" == admin:\$2* ]] || die 'bcrypt unavailable'
+        printf '%s\n' "${line#admin:}" > private/adguard.hash
+        echo 'Local AdGuard Home admin hash created';;
+      build) test -s private/adguard.hash || die 'Run ./flintctl dns init first'
+        python3 build_routes.py;;
+      *) die 'dns init|build';;
+    esac;;
+  routes)
+    case "${2:-}" in
+      build) python3 build_routes.py;;
+      status) remote "$board" '/etc/flint/flint-route status';;
+      stage)
+        bundle=$(python3 build_routes.py | tail -1)
+        test -d "$bundle/private" || die 'Build failed'
+        COPYFILE_DISABLE=1 tar -czf - -C "$bundle" . | remote "$board" 'test ! -e /etc/glversion; grep -qx "DISTRIB_RELEASE=.25\.12\.7." /etc/openwrt_release; umask 077; d=$(mktemp -d /tmp/flint.XXXXXX); tar -xzf - -C "$d"; echo "$d"';;
+      *) die 'routes build|stage|status';;
+    esac;;
+  vpn|proxy)
+    case "$mode ${2:-} ${3:-}" in
+      'vpn switch amnezia'|'vpn switch sing-box'|'vpn switch xray') action="switch $3";;
+      'vpn off ') action='switch off';;
+      'proxy on '|'proxy off ') action="proxy $2";;
+      *) die 'vpn switch amnezia|sing-box|xray | vpn off | proxy on|off';;
+    esac
+    remote "$board" "/etc/flint/flint-route $action";;
+  plan) plan;;
+  status) remote "$board" 'cat /tmp/sysinfo/board_name; cat /etc/openwrt_version; for k in network.wan.proto network.lan.ipaddr network.lan.netmask dhcp.lan.start dhcp.lan.limit; do echo "$k=$(uci -q get "$k" || echo unset)"; done; df -h /overlay';;
+  backup)
+    mkdir -p "$dir"
+    dest=$(mktemp -d "$dir/$(date +%Y%m%d-%H%M%S).XXXXXX")
+    cd "$dest"
+    remote "$board" 'sysupgrade -b -' > incomplete.part
+    verify incomplete.part
+    mv incomplete.part config.tar.gz
+    shasum -a 256 config.tar.gz > SHA256SUMS
+    shasum -a 256 -c SHA256SUMS
+    printf '%s\n' "$dest"
+    ;;
+  verify)
+    [[ $# == 3 ]] || die 'verify requires host and absolute backup directory'
+    cd "$3"
+    shasum -a 256 -c SHA256SUMS
+    verify config.tar.gz;;
+  stage)
+    # Post-migration only. Never commit or reload the router configuration.
+    plan | remote "$board" 'test "$(cat /tmp/sysinfo/board_name)" = glinet,gl-mt6000; grep -qx "DISTRIB_RELEASE=.25\.12\.7." /etc/openwrt_release; test ! -e /etc/glversion; umask 077; p=$(mktemp /tmp/flint-plan.XXXXXX); cat > "$p"; echo "$p"';;
+  *) echo 'flintctl init | maintenance build|updates | stats build|setup|status|show|hour|day|month|csv | services init|build | sites list|add|remove|move|check | dns init|build | routes build|stage|status | vpn switch amnezia|sing-box|xray | vpn off | proxy on|off | plan | status [host] | backup [host] | verify host directory | stage [host]' ;;
+esac

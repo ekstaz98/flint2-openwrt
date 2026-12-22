@@ -1,0 +1,8 @@
+# fw4 chain-pre/forward. Remains closed when the classifier is absent.
+
+iifname { "br-lan", "br-vpn" } meta mark 0xf101 oifname "fl-awg" accept
+iifname { "br-lan", "br-vpn" } meta mark 0xf102 oifname "fl-sing" accept
+iifname { "br-lan", "br-vpn" } meta mark 0xf103 oifname "fl-xray" accept
+iifname { "br-lan", "br-vpn" } meta mark 0xf104 oifname "fl-proxy" accept
+iifname "br-lan" meta mark != 0xf100 drop
+iifname "br-vpn" drop

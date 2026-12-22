@@ -1,0 +1,53 @@
+table inet flint {
+  set direct4 { type ipv4_addr; flags interval; auto-merge; }
+  set direct6 { type ipv6_addr; flags interval; auto-merge; }
+  set direct_dns4 { type ipv4_addr; }
+  set direct_dns6 { type ipv6_addr; }
+  set vpn4 { type ipv4_addr; flags interval; auto-merge; }
+  set vpn6 { type ipv6_addr; flags interval; auto-merge; }
+  set proxy4 { type ipv4_addr; flags interval; auto-merge; }
+  set proxy6 { type ipv6_addr; flags interval; auto-merge; }
+  set vpn_dns4 { type ipv4_addr; }
+  set vpn_dns6 { type ipv6_addr; }
+  set proxy_dns4 { type ipv4_addr; }
+  set proxy_dns6 { type ipv6_addr; }
+  chain vpn { counter drop; }
+  chain proxy { counter drop; }
+  chain classify {
+    ip daddr @proxy4 goto proxy
+    ip6 daddr @proxy6 goto proxy
+    ip daddr @proxy_dns4 goto proxy
+    ip6 daddr @proxy_dns6 goto proxy
+    ip daddr @vpn4 goto vpn
+    ip6 daddr @vpn6 goto vpn
+    ip daddr @vpn_dns4 goto vpn
+    ip6 daddr @vpn_dns6 goto vpn
+    iifname "br-vpn" goto vpn
+    ip daddr @direct4 counter meta mark set 0xf100 return
+    ip6 daddr @direct6 counter meta mark set 0xf100 return
+    ip daddr @direct_dns4 counter meta mark set 0xf100 return
+    ip6 daddr @direct_dns6 counter meta mark set 0xf100 return
+    counter meta mark set 0xf100
+  }
+  chain ingress {
+    type filter hook prerouting priority -90; policy accept;
+    iifname { "br-lan", "br-vpn" } fib daddr type local return
+    iifname { "br-lan", "br-vpn" } jump classify
+  }
+  chain guard {
+    type filter hook forward priority -5; policy accept;
+    iifname { "br-lan", "br-vpn" } jump enforce
+  }
+  chain enforce {
+    meta mark 0xf100 iifname "br-lan" counter return
+    meta mark 0xf101 oifname "fl-awg" counter return
+    meta mark 0xf102 oifname "fl-sing" counter return
+    meta mark 0xf103 oifname "fl-xray" counter return
+    meta mark 0xf104 oifname "fl-proxy" counter return
+    counter drop
+  }
+  chain nat4 {
+    type nat hook postrouting priority 95; policy accept;
+    meta nfproto ipv4 meta mark 0xf101 oifname "fl-awg" masquerade
+  }
+}

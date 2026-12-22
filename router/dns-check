@@ -1,0 +1,22 @@
+#!/bin/sh
+# Read-only checks on an already provisioned OpenWrt installation.
+set -eu
+cd /etc/flint
+dnsmasq --version | grep -Eq '[[:space:]]nftset([[:space:]]|$)'
+test -s upstream.conf
+dnsmasq --test --conf-file=/etc/flint/flint.conf
+for group in direct vpn proxy; do
+  for family in 4 6; do
+    nft list set inet flint "${group}_dns$family" >/dev/null
+  done
+done
+for addr in 9.9.9.9 1.1.1.1; do
+  path=$(ip -4 route get "$addr")
+  echo "$path"
+  case "$path" in *" dev fl-"*) exit 1;; esac
+done
+test "$(uci -q get "dhcp.@dnsmasq[0].noresolv")" = 1
+test -z "$(uci -q get "dhcp.@dnsmasq[0].server" || true)"
+nslookup flint-block.test 127.0.0.1 | grep -Eq '^Address[^:]*:[[:space:]]*0\.0\.0\.0$'
+nslookup example.org 127.0.0.1
+echo 'Check resolved addresses and WAN devices above.'
