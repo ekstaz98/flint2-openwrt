@@ -1,0 +1,94 @@
+# Invoked by flintctl after the board check. Standard OpenWrt 25.12.7 only.
+set -eu
+umask 077
+fail() { echo "$*" >&2; exit 1; }
+[ "$(ubus call system board | jsonfilter -e '@.release.version')" = 25.12.7 ] || fail 'Unexpected release'
+lock=/tmp/flint-dns-install.lock
+mkdir "$lock" || fail 'DNS installation already running or stale lock'
+d='dhcp.@dnsmasq[0]'
+f=/etc/adguardhome/adguardhome.yaml
+work=/etc/adguardhome/work
+agh=/etc/init.d/adguardhome
+dns=/etc/init.d/dnsmasq
+changed=0
+cleanup() {
+    rc=$?
+    trap - EXIT HUP INT TERM
+    if [ "$changed" = 1 ]; then
+        echo 'Restoring previous dnsmasq upstream settings' >&2
+        uci -q delete "$d.server" || :
+        uci -q delete "$d.noresolv" || :
+        uci commit dhcp && "$dns" restart || echo 'Check dnsmasq manually' >&2
+    fi
+    rm -f "$lock/input"
+    rmdir "$lock"
+    exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+cat > "$lock/input"
+grep -q '^  address: 127.0.0.1:3000$' "$lock/input" || fail 'Missing local config'
+[ -z "$(uci changes)" ] || fail 'Commit or revert pending UCI changes first'
+[ "$(uci show dhcp | grep -c '=dnsmasq$')" = 1 ] || fail 'Expected one dnsmasq instance'
+dnsmasq --version | grep -q ' nftset ' || fail 'Install dnsmasq-full first'
+server=$(uci -q get "$d.server" || :)
+nr=$(uci -q get "$d.noresolv" || :)
+case "$nr/$server" in
+    /) active=0 ;;
+    1/127.0.0.1#5353) active=1 ;;
+    *) fail 'Custom DNS upstreams detected' ;;
+esac
+if grep -Eq '^[[:space:]]*(server|conf-file|conf-dir|resolv-file)=' /etc/dnsmasq.conf; then
+    fail 'Review existing dnsmasq overrides first'
+fi
+check_dns() {
+    nslookup downloads.openwrt.org "$1" | grep -q '^Name:' &&
+    nslookup doubleclick.net "$1" | grep -q 'Address:.*0\.0\.0\.0'
+}
+check_service() {
+    "$agh" running &&
+    [ -s "$work/data/filters/1.txt" ] &&
+    netstat -lnt | grep -q '127.0.0.1:3000 ' &&
+    check_dns 127.0.0.1:5353
+}
+if [ -e "$f" ]; then
+    # Never overwrite an existing installation, including migrated YAML.
+    [ "$(uci -q get adguardhome.config.work_dir)" = "$work" ] || fail 'Existing AdGuard setup'
+    check_service || fail 'Existing AdGuard is not ready. Check its config and filter'
+    "$agh" enabled || fail 'Existing AdGuard autostart is disabled'
+else
+    [ "$active" = 0 ] || fail 'Upstream already points to missing AdGuard'
+    [ ! -e /etc/config/adguardhome ] || fail 'Review existing package configuration'
+    if netstat -lntu | grep -Eq ':(3000|5353) '; then fail 'Port already in use'; fi
+    apk update
+    # Seed config before package post-install can expose the setup wizard.
+    mkdir -p /etc/adguardhome
+    cp "$lock/input" "$f"
+    apk add adguardhome
+    "$agh" stop
+    chown adguardhome:adguardhome /etc/adguardhome "$f"
+    AdGuardHome --check-config -c "$f" -w /tmp
+    uci set "adguardhome.config.work_dir=$work"
+    uci commit adguardhome
+    "$agh" start
+    tries=0
+    until check_service; do
+        tries=$((tries+1))
+        [ "$tries" -lt 30 ] || fail 'AdGuard health check failed. DNS unchanged'
+        sleep 3
+    done
+    "$agh" enable
+fi
+if [ "$active" = 0 ]; then
+    changed=1
+    uci set "$d.noresolv=1"
+    uci add_list "$d.server=127.0.0.1#5353"
+    uci commit dhcp
+    "$dns" restart
+    sleep 3
+fi
+"$dns" running || fail 'dnsmasq unavailable'
+check_dns 127.0.0.1 || fail 'LAN resolver test failed'
+netstat -lnu | grep -q ':67 ' || fail 'DHCP unavailable'
+changed=0
+echo 'DNS OK: dnsmasq -> AdGuard Home, filter active'

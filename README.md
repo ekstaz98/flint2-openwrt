@@ -40,7 +40,7 @@ plan локально генерирует проект UCI для чистог�
 
 ## AdGuard Home и списки сайтов
 
-[Настройка DNS, управление DIRECT, VPN и PROXY](docs/DNS.md). На Mac начните с ./flintctl dns init, затем ./flintctl sites list и ./flintctl dns build. Эти команды не подключаются к роутеру. Личные правила и хеш пароля находятся в private/ вне Git.
+[Настройка DNS, управление DIRECT, VPN и PROXY](docs/DNS.md). После настройки private/home, SSH и dnsmasq-full выполните `./flintctl dns install` для установки AdGuard Home на роутер. Для локальной подготовки без SSH используйте `./flintctl dns init` и `./flintctl dns build`. Личные правила и хеш пароля находятся в private/ вне Git.
 
 ## nginx, Tailscale и Samba
 
