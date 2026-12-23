@@ -28,7 +28,7 @@ ip "$LAN" && ip "$ONT" || die 'Bad IPv4 address'
 (( START <= END && END < 255 && (${LAN##*.} < START || ${LAN##*.} > END) )) || die 'DHCP overlaps router or invalid'
 mode=${1:-help}
 host=${2:-$LAN}
-case "$mode" in engines|routes|vpn|proxy|sites|dns|services|stats|maintenance) host=$LAN;; esac
+case "$mode" in luci|engines|routes|vpn|proxy|sites|dns|services|stats|maintenance) host=$LAN;; esac
 [[ "$host" == "$LAN" || "$host" == 192.168.1.1 ]] || die 'Unexpected target address'
 dir="$HOME/Library/Application Support/Flint2"
 remote(){
@@ -51,6 +51,11 @@ verify(){
   tar -tzf "$1" | awk '{sub(/^\.\//,"")} /^etc\/config\/network$/{n=1} /^etc\/config\/wireless$/{w=1} /^etc\/config\/dhcp$/{d=1} END{exit !(n&&w&&d)}' || die 'Invalid or incomplete backup'
 }
 case "$mode" in
+  luci)
+    [[ $# == 2 && $2 == install ]] || die 'Usage: flintctl luci install'
+    COPYFILE_DISABLE=1 tar -C luci -cf - menu.json acl.json flint.uc panel.sh control.js |
+      remote "$board" "$(cat luci/install.sh)"
+    ;;
   engines)
     [[ $# == 2 && $2 == install ]] || die 'Usage: flintctl engines install'
     dest=$(mktemp -d private/engines.XXXXXX)
@@ -187,5 +192,5 @@ PYTHON
   stage)
     # Post-migration only. Never commit or reload the router configuration.
     plan | remote "$board" 'test "$(cat /tmp/sysinfo/board_name)" = glinet,gl-mt6000; grep -qx "DISTRIB_RELEASE=.25\.12\.7." /etc/openwrt_release; test ! -e /etc/glversion; umask 077; p=$(mktemp /tmp/flint-plan.XXXXXX); cat > "$p"; echo "$p"';;
-  *) echo 'flintctl init | engines install | maintenance build|updates | stats build|setup|status|show|hour|day|month|csv | services init|build|install|login | sites list|add|remove|move|check | dns init|build|install | routes build|stage|status | vpn switch amnezia|sing-box|xray | vpn off | proxy on|off | plan | status [host] | backup [host] | verify host directory | stage [host]' ;;
+  *) echo 'flintctl init | luci install | engines install | maintenance build|updates | stats build|setup|status|show|hour|day|month|csv | services init|build|install|login | sites list|add|remove|move|check | dns init|build|install | routes build|stage|status | vpn switch amnezia|sing-box|xray | vpn off | proxy on|off | plan | status [host] | backup [host] | verify host directory | stage [host]' ;;
 esac

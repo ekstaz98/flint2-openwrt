@@ -1,0 +1,7 @@
+{
+  "luci-app-flint": {
+    "description": "Flint 2 tunnel control and routing lists",
+    "read": { "ubus": { "flint": [ "status", "lists" ] } },
+    "write": { "ubus": { "flint": [ "control", "apply" ] } }
+  }
+}

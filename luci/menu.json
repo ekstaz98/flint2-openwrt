@@ -1,0 +1,14 @@
+{
+  "admin/flint": {
+    "title": "Flint 2",
+    "order": 35,
+    "action": { "type": "firstchild" },
+    "depends": { "acl": [ "luci-app-flint" ] }
+  },
+  "admin/flint/control": {
+    "title": "Управление сетью",
+    "order": 1,
+    "depends": { "acl": [ "luci-app-flint" ] },
+    "action": { "type": "view", "path": "flint/control" }
+  }
+}

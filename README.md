@@ -53,3 +53,5 @@ plan локально генерирует проект UCI для чистог�
 ## VPN на роутере
 
 Установите AmneziaWG, sing-box и Xray-core командой `./flintctl engines install`. [Зависимости, профили и подключение выборочной маршрутизации](docs/ROUTING.md). Для запуска нужен профиль сервера.
+
+[Управление сетью в LuCI](docs/LUCI.md) · `./flintctl luci install`
