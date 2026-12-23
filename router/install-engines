@@ -1,0 +1,48 @@
+# Executed after the board check by flintctl engines install.
+set -eu
+fail(){ echo "$*" >&2; exit 1; }
+[ "$(ubus call system board | jsonfilter -e '@.release.version')" = 25.12.7 ] || fail 'Unexpected release'
+[ "$(uname -m)" = aarch64 ] && [ -c /dev/net/tun ] || fail 'Requires ARM64 and TUN'
+stage=$(mktemp -d /tmp/engines.XXXXXX)
+trap 'rm -rf "$stage"' EXIT
+cd "$stage"
+tar -xf -
+sha256sum -c SHA256SUMS
+chmod 755 awg amneziawg-go
+./awg --version
+./amneziawg-go --version
+for bin in awg amneziawg-go; do
+    if command -v "$bin" >/dev/null; then
+        cmp -s "$bin" "$(command -v "$bin")" || fail "Existing $bin differs, review before replacing"
+    fi
+done
+if ! apk info -e sing-box >/dev/null || ! apk info -e xray-core >/dev/null; then
+    for svc in sing-box xray; do
+        if [ -e "/etc/init.d/$svc" ] || [ -e "/etc/config/$svc" ]; then
+            fail "Existing $svc installation, check before continuing"
+        fi
+    done
+    apk update
+    apk add sing-box xray-core
+    for svc in sing-box xray; do
+        if [ -x "/etc/init.d/$svc" ]; then
+            "/etc/init.d/$svc" stop || :
+            "/etc/init.d/$svc" disable
+        fi
+    done
+fi
+/usr/bin/sing-box check -c sing-box.json
+/usr/bin/xray run -test -c xray.json
+for bin in awg amneziawg-go; do
+    if ! command -v "$bin" >/dev/null; then
+        tmp=$(mktemp "/usr/bin/.$bin.XXXXXX")
+        cp "$bin" "$tmp"
+        chmod 755 "$tmp"
+        mv "$tmp" "/usr/bin/$bin"
+    fi
+done
+awg --version
+amneziawg-go --version
+sing-box version | head -1
+xray version | head -1
+echo ENGINES_OK

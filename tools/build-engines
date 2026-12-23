@@ -1,0 +1,28 @@
+#!/bin/bash
+# Build from pinned upstream commits. Only the two outputs leave the build tree.
+set -euo pipefail
+umask 077
+out=$1
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+fetch(){
+  git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$2" \
+    "https://github.com/amnezia-vpn/$1.git" "$tmp/$1"
+  [[ $(git -C "$tmp/$1" rev-parse HEAD) == "$3" ]] || exit 1
+}
+fetch amneziawg-go v3.1.20261221 1015ffbe5c7c17b1911521bdd9c8f63b8bfc5c11
+fetch amneziawg-tools v3.1.20260812 ee0f0a9aa34ff0a0da4b3433b9512781cfe02843
+(
+  cd "$tmp/amneziawg-go"
+  # Upstream generates version.go from the checked-out tag.
+  printf 'package main\n\nconst Version = "%s"\n' "$(git describe --tags)" > version.go
+  export GOOS=linux GOARCH=arm64 CGO_ENABLED=0 GOWORK=off
+  go build -mod=readonly -trimpath -ldflags='-s -w' -o "$tmp/amneziawg-go.bin" .
+  go mod verify
+)
+docker run --rm --network none --platform linux/arm64 \
+  --user "$(id -u):$(id -g)" -v "$tmp/amneziawg-tools:/src" -w /src/src \
+  "${FLINT_CC_IMAGE:-gcc:14-bookworm}" sh -ec 'make -j4 LDFLAGS=-static wg; strip wg; ./wg --version'
+cp "$tmp/amneziawg-go.bin" "$out/amneziawg-go"
+cp "$tmp/amneziawg-tools/src/wg" "$out/awg"
+(cd "$out"; LC_ALL=C shasum -a 256 awg amneziawg-go > SHA256SUMS)

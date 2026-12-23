@@ -49,3 +49,7 @@ plan локально генерирует проект UCI для чистог�
 ## Статистика vnStat 2
 
 [Установка, хранение истории и отчёты](docs/TRAFFIC.md). Локальная сборка через ./flintctl stats build. После настройки используйте ./flintctl stats show и ./flintctl stats month wan. Не складывайте WAN с туннелями.
+
+## VPN на роутере
+
+Установите AmneziaWG, sing-box и Xray-core командой `./flintctl engines install`. [Зависимости, профили и подключение выборочной маршрутизации](docs/ROUTING.md). Для запуска нужен профиль сервера.
